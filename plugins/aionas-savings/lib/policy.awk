@@ -7,6 +7,9 @@
 #   O <method> <status> <from epoch|0> <until epoch|0> <id>
 #   C <capability>          (AIO-1077: what the gateway accepts, from
 #                            "capabilities"; an older gateway sends none)
+#   R <switch> <1|0>        (AIO-1151, wave 34: the per-person rollout
+#                            switches, from "rollout"; only a JSON boolean
+#                            counts, anything else is no row = off)
 # (tab separated; flags are 1/0). Methods outside the catalog and malformed
 # rows are skipped. Exit 2 (write nothing) when there is no methods array.
 BEGIN {
@@ -27,6 +30,9 @@ BEGIN {
     }
   } else if (seg[1] == "capabilities" && np == 2 && t == "s" && v ~ /^[a-z][a-z0-9_]*$/ && length(v) <= 64) {
     if (!(v in capseen)) { capseen[v] = 1; cap[++ncap] = v }
+  } else if (seg[1] == "rollout" && np == 2 && t == "b" && (v == "true" || v == "false") && seg[2] ~ /^[a-z][a-z0-9_]*$/ && length(seg[2]) <= 64) {
+    if (!(seg[2] in roseen)) { roseen[seg[2]] = 1; ro[++nro] = seg[2] }
+    rv[seg[2]] = (v == "true") ? 1 : 0
   } else if (seg[1] == "overrides" && np == 3) {
     n = seg[2]; oi[n] = 1; ov[n, seg[3]] = (t == "s") ? v : ""
   }
@@ -55,4 +61,5 @@ END {
     print "O\t" id "\t" st "\t" fr "\t" un "\t" oid
   }
   for (k = 1; k <= ncap; k++) print "C\t" cap[k]
+  for (k = 1; k <= nro; k++) print "R\t" ro[k] "\t" rv[ro[k]]
 }

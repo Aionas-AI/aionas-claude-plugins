@@ -7,5 +7,6 @@
   },
   "homepage": "https://github.com/Aionas-AI/aionas-claude-plugins",
   "repository": "https://github.com/Aionas-AI/aionas-claude-plugins",
-  "keywords": ["aionas", "savings", "cost", "tokens"]
+  "keywords": ["aionas", "savings", "cost", "tokens"],
+  "types": "./types/index.d.ts"
 }

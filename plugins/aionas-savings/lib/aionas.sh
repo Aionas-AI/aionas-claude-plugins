@@ -26,6 +26,11 @@ AIONAS_PLUGIN_ROOT=${AIONAS_PLUGIN_ROOT:-$(dirname "$AIONAS_LIB")}
 . "$AIONAS_LIB/policy.sh"
 . "$AIONAS_LIB/counters.sh"
 . "$AIONAS_LIB/requests.sh"
+# Wave 34 foundation: the guarded settings editor, the Claude Code binary
+# locator and self-check, the health report.
+. "$AIONAS_LIB/settings.sh"
+. "$AIONAS_LIB/claude-bin.sh"
+. "$AIONAS_LIB/health.sh"
 
 # --- Which app runs this hook (AIO-1077, wave 33) -------------------------
 # Cursor's "Third-Party Imports" runs this plugin's hooks too (source
@@ -74,8 +79,11 @@ aionas_claude_code_only() {
 # here once, the app is decided, and the same bytes are put back on stdin, so
 # the hook's own "cat" reads them unchanged (a trailing newline added, which
 # "$(cat)" drops). write-minimum.sh is listed so its counters land in the right
-# app's queue. AIONAS_HOOK_INPUT keeps the payload for the hook.
-AIONAS_PAYLOAD_HOOKS=" usage-probe.sh plan-report.sh effort-window.sh daily-scan.sh unused-services.sh unused-services-notice.sh handoff-cancel.sh stop-handoff.sh request-prompt.sh write-minimum.sh "
+# app's queue. AIONAS_HOOK_INPUT keeps the payload for the hook. Wave 34 adds
+# every new app-started hook, so each can tell Cursor from Claude Code by its
+# payload (session-event.sh and cursor-report.sh also read the payload's
+# fields).
+AIONAS_PAYLOAD_HOOKS=" usage-probe.sh plan-report.sh effort-window.sh daily-scan.sh unused-services.sh unused-services-notice.sh handoff-cancel.sh stop-handoff.sh request-prompt.sh write-minimum.sh health-report.sh update-check.sh insights-sync.sh inventory-sync.sh session-event.sh settings-fix.sh leftover-cleanup.sh first-scan.sh cursor-report.sh cursor-wrapper-removal.sh "
 if [ -z "${_AIONAS_HOOK_READ:-}" ]; then
   _AIONAS_HOOK_READ=1
   _AIONAS_CLIENT=''

@@ -61,3 +61,29 @@ aionas_scan_asset_name() {
 aionas_scan_installed_name() {
   case "$(aionas_os_fixed 2>/dev/null)" in windows) echo aionas-scan.exe ;; *) echo aionas-scan ;; esac
 }
+
+# aionas_scan_find: the installed history scanner, looked up the fixed way
+# (AIONAS_SCAN_BIN, then tools/ and bin/ of the agent folder), never PATH: a
+# project or package could put its own aionas-scan there and have it run
+# detached (AIO-1072). Exit 1 and nothing printed when there is none.
+aionas_scan_find() {
+  if [ -n "${AIONAS_SCAN_BIN:-}" ]; then
+    [ -x "$AIONAS_SCAN_BIN" ] && { echo "$AIONAS_SCAN_BIN"; return 0; }
+    return 1
+  fi
+  for _sf_b in "$(aionas_agent_dir)/tools/aionas-scan" "$(aionas_agent_dir)/tools/aionas-scan.exe" \
+    "$(aionas_agent_dir)/bin/aionas-scan" "$(aionas_agent_dir)/bin/aionas-scan.exe"; do
+    [ -f "$_sf_b" ] && [ ! -L "$_sf_b" ] && [ -x "$_sf_b" ] && { echo "$_sf_b"; return 0; }
+  done
+  return 1
+}
+
+# aionas_scan_completed: exit 0 when the scanner's state file shows a run that
+# finished (it writes last_run_day when a run ends, capped or not). The file is
+# the scanner's (~/.aionas/agent/state/scan/state.json); only that one key is
+# looked for, nothing else is read out of it.
+aionas_scan_completed() {
+  _sc_f="$(aionas_agent_dir)/state/scan/state.json"
+  [ -f "$_sc_f" ] && [ ! -L "$_sc_f" ] || return 1
+  LC_ALL=C grep -aEq '"last_run_day"[[:space:]]*:[[:space:]]*"[0-9]{4}-[0-9]{2}-[0-9]{2}"' "$_sc_f" 2>/dev/null
+}

@@ -3,7 +3,7 @@
 #   make validate   Claude Code's own manifest check and the plugin's mod tests
 #                   (plugin validate, plugin test), on the pinned version, in a
 #                   temporary config dir (needs npx and the npm registry)
-CLAUDE_CODE_VERSION ?= 2.1.299
+CLAUDE_CODE_VERSION ?= 2.1.330
 SHELL := /bin/bash
 
 .PHONY: test validate

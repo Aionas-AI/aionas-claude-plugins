@@ -60,6 +60,9 @@ import {
   routeOf,
 } from './band.tsx'
 import type { Action, ActionResult, Facts, LimitFact } from './band.tsx'
+import { registerPanel } from './panel.tsx'
+import { shareBash } from './shared.ts'
+import { registerUsage } from './usage.tsx'
 
 type Grant = 'high' | 'xhigh' | 'max' | 'free'
 type Level = 'xhigh' | 'max'
@@ -253,21 +256,25 @@ async function resolveBash($: EngineInterface): Promise<void> {
   if (found !== undefined) await $.process.run([found, '-c', RECORD_BASH, '_', found], { timeoutMs: 5000 }).catch(() => undefined)
 }
 
-async function run($: EngineInterface, argv: string[]): Promise<Ran> {
+async function run($: EngineInterface, argv: string[], env: Record<string, string> = {}): Promise<Ran> {
   await sessionId($)
   if (st.resolving === undefined) st.resolving = resolveBash($).catch(() => undefined)
   await st.resolving
+  shareBash(st.bash, st.isBashMissing)
   if (st.isBashMissing) return { code: 127, out: '' }
   try {
-    const r = await $.process.run([st.bash, ...argv], { timeoutMs: 15000, env: { AIONAS_SESSION_ID: st.sid } })
+    const r = await $.process.run([st.bash, ...argv], { timeoutMs: 15000, env: { ...env, AIONAS_SESSION_ID: st.sid } })
     return { code: r.exitCode, out: r.stdout.trim() }
   } catch {
     return { code: 127, out: '' }
   }
 }
 
+// AIONAS_SESSION_CWD (wave 34, for P3a): the session's folder, so a method
+// turned off can name its repository (only the bare name is ever sent).
 async function bypass($: EngineInterface, args: string[]): Promise<Ran> {
-  return run($, [script($.plugin.root, 'commands/aionas-bypass.sh'), ...args])
+  const cwd = await $.session.cwd().catch(() => '')
+  return run($, [script($.plugin.root, 'commands/aionas-bypass.sh'), ...args], cwd === '' ? {} : { AIONAS_SESSION_CWD: cwd })
 }
 
 // subagent_sonnet: Sonnet for sub-agents that pick no model, set in this
@@ -580,6 +587,12 @@ function redraw($: EngineInterface, change: () => void): void {
 }
 
 export const register: Register = on => {
+  // Wave 34: the side panel and the usage windows; an older engine that
+  // refuses them keeps everything below (the 0.7.0 band, effort, handoff).
+  try {
+    registerPanel(on)
+    registerUsage(on)
+  } catch {}
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'aionas-bypass',
@@ -600,6 +613,7 @@ export const register: Register = on => {
     // "bash" PATH finds (WSL). Where there is none, say so once (AIO-905).
     st.resolving = resolveBash($).catch(() => undefined)
     await st.resolving
+    shareBash(st.bash, st.isBashMissing)
     if (st.isBashMissing) $.ui.toast(`${NO_GIT_BASH}.`)
     st.baseExtra = await $.env.get('CLAUDE_CODE_EXTRA_BODY')
     st.baseUrl = await $.env.get('ANTHROPIC_BASE_URL')

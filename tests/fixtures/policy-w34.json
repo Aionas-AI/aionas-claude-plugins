@@ -1,0 +1,10 @@
+{
+  "methods": [
+    {"method_id": "handoff", "state": "on", "required": false, "self_override_allowed": true, "self_release_allowed": true, "source_scope": "default", "released": false, "params": {"threshold_tokens": 200000}},
+    {"method_id": "effort_default", "state": "off", "required": false, "self_override_allowed": true, "self_release_allowed": true, "source_scope": "org", "released": false}
+  ],
+  "overrides": [],
+  "capabilities": ["counters_client", "requests_client", "limit_guard", "session_git_events", "plugin_rollout", "health_report", "support_note", "savings_insights", "override_repository"],
+  "rollout": {"settings_fix": true, "leftover_cleanup": false, "cursor_wrapper_removal": true, "auto_update_off": false},
+  "me": {"display_name": "Test Person", "org_name": "Test Org", "role": "member", "computer_name": "test-mbp"}
+}

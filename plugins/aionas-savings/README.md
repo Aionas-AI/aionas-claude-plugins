@@ -21,6 +21,8 @@ The mod (the band above the prompt, the slash commands, the effort grant) is `ho
 
 ## Privacy
 
+For a plain-English description of what the plugin reads, sends and may change on the computer, and what each version did, see [TRANSPARENCY.md](../../TRANSPARENCY.md).
+
 Apart from the `/usage` text below, only numbers, ids and names leave the computer, and only to the gateway it is enrolled with. Prompts, model replies, tool output and command arguments are never sent.
 
 Two samples go to `POST /cc-quota/v1/samples` on the organization's own gateway (AIO‑1072, field by field):

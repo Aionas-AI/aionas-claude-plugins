@@ -244,4 +244,94 @@ test_counters_flush_keeps_an_early_end_after_its_sync() {
   t_ok aionas_policy_active unused_services
 }
 
+# --- Wave 34 (lane P1a, AIO-1150, AIO-1146): the new fact lines. Every
+# 0.7.0 line stays as it was; the new ones come after gateway_host.
+
+test_band_new_lines_follow_the_old_ones_and_say_not_known_as_dashes() {
+  export AIONAS_NOW=$T0
+  local out; out=$(band)
+  t_eq "clock method method method method method window compact_at handoff gateway_host observe seat usage5h whatsnew update" \
+    "$(printf '%s\n' "$out" | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
+  t_eq "$(printf 'observe\t-')" "$(line "$out" observe)"
+  t_eq "$(printf 'seat\t-')" "$(line "$out" seat)"
+  t_eq "$(printf 'usage5h\t-\t0')" "$(line "$out" usage5h)"
+  t_eq "$(printf 'whatsnew\t%s\t-' "$(aionas_plugin_version)")" "$(line "$out" whatsnew)"
+  t_eq "$(printf 'update\t-\tnone\t0')" "$(line "$out" update)"
+  t_eq 0 "$(t_calls)"
+}
+
+test_band_tokens_today_add_up_per_local_day_and_never_read_0() {
+  export AIONAS_NOW=$T0
+  t_eq "$(printf 'observe\t-')" "$(line "$(band)" observe)"
+  bandadd() { AIONAS_SESSION_ID=s1 TZ=${TZ:-UTC} bash "$BYPASS" --band --add-tokens "$1"; }
+  bandadd 1200 >/dev/null
+  t_eq "$(printf 'observe\t1500')" "$(line "$(bandadd 300)" observe)"
+  # Nothing that is not a positive whole number is added.
+  for bad in 0 -5 12x '' 99999999999999 '1 2'; do bandadd "$bad" >/dev/null; done
+  t_eq "$(printf 'observe\t1500')" "$(line "$(band)" observe)"
+  # A second session on this computer adds to the same figure.
+  SID=s2 band >/dev/null
+  t_eq "$(printf 'observe\t1700')" "$(line "$(AIONAS_SESSION_ID=s2 bash "$BYPASS" --band --add-tokens 200)" observe)"
+  # The local day ends: the figure starts over (not known: "-"), and the
+  # earlier day's rows go.
+  export AIONAS_NOW=$((T0 + 86400))
+  t_eq "$(printf 'observe\t-')" "$(line "$(band)" observe)"
+  t_eq "" "$(cat "$(aionas_savings_dir)/band/tokens-today.tsv")"
+  t_eq "$(printf 'observe\t42')" "$(line "$(bandadd 42)" observe)"
+}
+
+test_band_tokens_today_follow_the_local_clock_not_utc() {
+  # 2026-10-20 22:30Z is already the 21st in UTC+3.
+  export AIONAS_NOW=$((T0 + 12 * 3600 + 1800))
+  AIONAS_SESSION_ID=s1 TZ=Etc/GMT-3 bash "$BYPASS" --band --add-tokens 500 >/dev/null
+  export AIONAS_NOW=$((T0 + 13 * 3600))
+  t_eq "$(printf 'observe\t500')" "$(line "$(TZ=Etc/GMT-3 band)" observe)" "the same local day (21 Oct, UTC+3)"
+  t_eq "$(printf 'observe\t-')" "$(line "$(TZ=UTC band)" observe)" "in UTC that row was the 20th"
+}
+
+test_band_seat_from_the_plan_report_closed_set_only() {
+  aionas_mkdir "$(aionas_savings_dir)"
+  printf 'team_premium|11111111-2222|33333333-4444|Acme Ltd|2026-10-20\n' >"$(aionas_savings_dir)/plan-report.last"
+  t_eq "$(printf 'seat\tteam_premium')" "$(line "$(band)" seat)"
+  printf 'max_20x|a|b|c|d\n' >"$(aionas_savings_dir)/plan-report.last"
+  t_eq "$(printf 'seat\tmax_20x')" "$(line "$(band)" seat)"
+  printf 'hacker\tseat|a\n' >"$(aionas_savings_dir)/plan-report.last"
+  t_eq "$(printf 'seat\t-')" "$(line "$(band)" seat)"
+  t_lacks "$(band)" Acme
+}
+
+test_band_usage5h_from_a_fresh_tap_reading_only() {
+  export AIONAS_NOW=$T0
+  mkdir -p "$HOME/.aionas/agent/state/plan-usage"
+  printf '34.6|%s|%s' $((T0 + 3600)) $((T0 - 60)) >"$HOME/.aionas/agent/state/plan-usage/claude5h.last"
+  t_eq "$(printf 'usage5h\t34\t%s' $((T0 + 3600)))" "$(line "$(band)" usage5h)"
+  printf '34|%s|%s' $((T0 - 10)) $((T0 - 60)) >"$HOME/.aionas/agent/state/plan-usage/claude5h.last"
+  t_eq "$(printf 'usage5h\t-\t0')" "$(line "$(band)" usage5h)" "a window already over"
+  printf 'junk' >"$HOME/.aionas/agent/state/plan-usage/claude5h.last"
+  t_eq "$(printf 'usage5h\t-\t0')" "$(line "$(band)" usage5h)"
+}
+
+test_band_whatsnew_names_the_running_and_the_previous_cached_version() {
+  local c="$HOME/.claude/plugins/cache/aionas/aionas-savings"
+  mkdir -p "$c/0.8.0/.claude-plugin" "$c/0.7.0"
+  printf '{"version":"0.8.0"}\n' >"$c/0.8.0/.claude-plugin/plugin.json"
+  t_eq "$(printf 'whatsnew\t0.8.0\t0.7.0')" "$(line "$(AIONAS_PLUGIN_ROOT="$c/0.8.0" band)" whatsnew)"
+}
+
+test_band_update_line_from_the_local_marketplace_copy() {
+  local m="$HOME/.claude/plugins/marketplaces/aionas"
+  mkdir -p "$m/.claude-plugin"
+  cp "$T_REPO/tests/fixtures/marketplace-N1/.claude-plugin/marketplace.json" "$m/.claude-plugin/marketplace.json"
+  printf '{"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.7.0"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
+  aionas_mkdir "$(aionas_savings_dir)/update"
+  printf 'ok\n' >"$(aionas_savings_dir)/update/selfcheck"
+  t_eq "$(printf 'update\t0.8.1\tavailable\t1')" "$(line "$(band)" update)"
+  t_eq 0 "$(t_calls)" "the band reads local files only"
+}
+
+test_band_not_enrolled_prints_no_new_line_either() {
+  t_unenroll
+  t_eq "" "$(band)"
+}
+
 t_main "$@"

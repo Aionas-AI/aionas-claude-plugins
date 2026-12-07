@@ -85,5 +85,5 @@ aionas_scan_find() {
 aionas_scan_completed() {
   _sc_f="$(aionas_agent_dir)/state/scan/state.json"
   [ -f "$_sc_f" ] && [ ! -L "$_sc_f" ] || return 1
-  LC_ALL=C grep -aEq '"last_run_day"[[:space:]]*:[[:space:]]*"[0-9]{4}-[0-9]{2}-[0-9]{2}"' "$_sc_f" 2>/dev/null
+  grep -aEq '"last_run_day"[[:space:]]*:[[:space:]]*"[0-9]{4}-[0-9]{2}-[0-9]{2}"' "$_sc_f" 2>/dev/null
 }

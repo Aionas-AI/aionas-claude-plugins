@@ -1,0 +1,1 @@
+Fixtures of the installed-tools list (AIO-1141). Every secret-looking value is a CANARY: the tests assert no body or log carries one. installer-inventory.json is what the one install leaves in ~/.aionas/agent/inventory.json.

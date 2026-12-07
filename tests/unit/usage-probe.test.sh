@@ -951,4 +951,70 @@ test_w33_the_kept_fable_file_holds_numbers_only() {
   t_lacks "$(cat "$(fable_file)")" "Fable"
 }
 
+# --- wave 34 (AIO-1134): the probe is the fallback behind the mod ------------
+
+# mod_last EPOCH: the mod posted a weekly figure at EPOCH (savings/usage/mod.last).
+mod_last() {
+  mkdir -p "$(aionas_savings_dir)/usage"
+  printf '%s\tweekly_all\t41\t%s\t%s\n' "$1" "$((NOW0 + 86400))" "${2:-$1}" >"$(aionas_savings_dir)/usage/mod.last"
+}
+health_line() { cat "$(aionas_savings_dir)/health/usage_probe" 2>/dev/null; }
+
+test_w34_a_mod_figure_under_4_hours_old_means_no_probe() {
+  up_setup
+  mod_last $((NOW0 - 3600))
+  hook
+  t_eq 0 "$(runs)" "no child while the mod posts"
+  t_eq 0 "$(t_calls)"
+  t_not test -e "$(stamp)"
+  t_contains "$(health_line)" "skipped_mod_fresh"
+}
+
+test_w34_the_mods_own_confirmation_counts_as_fresh_too() {
+  up_setup
+  mod_last $((NOW0 - 90000)) $((NOW0 - 600))
+  hook
+  t_eq 0 "$(runs)" "a figure confirmed 10 minutes ago, posted a day ago"
+}
+
+test_w34_the_probe_runs_when_the_mod_figure_is_4_hours_old_or_missing() {
+  up_setup
+  hook
+  t_eq 1 "$(runs)" "no mod.last: the probe runs as in 0.7.0"
+  t_eq 1 "$(t_calls)"
+  t_contains "$(health_line)" "ok"
+  fresh_hour
+  mod_last $((NOW0 - 14400))
+  hook
+  t_eq 2 "$(runs)" "exactly 4 hours old: it runs"
+  t_eq 2 "$(t_calls)"
+}
+
+test_w34_a_garbled_mod_file_does_not_stop_the_probe() {
+  up_setup
+  mkdir -p "$(aionas_savings_dir)/usage"
+  printf 'x\ty\tz\n\t\t\n' >"$(aionas_savings_dir)/usage/mod.last"
+  hook
+  t_eq 1 "$(runs)"
+}
+
+test_w34_the_probe_body_is_unchanged_and_counted_once() {
+  up_setup
+  hook
+  t_eq 1 "$(t_calls)"
+  t_contains "$(body)" '"source":"usage_cmd"'
+  t_lacks "$(body)" '"source":"mod"'
+}
+
+test_w34_health_codes_for_a_failed_send_and_a_missing_binary() {
+  up_setup
+  FAKE_CURL_STATUS=500 hook
+  t_contains "$(health_line)" "send_failed"
+  rm -f "$CLAUDE_BIN"; fresh_hour
+  hook
+  t_contains "$(health_line)" "no_binary"
+  # the last-ok time stays where the last good run left it (0 here)
+  t_eq 0 "$(awk -F '\t' '{ print $3 }' "$(aionas_savings_dir)/health/usage_probe")"
+}
+
 t_main "$@"

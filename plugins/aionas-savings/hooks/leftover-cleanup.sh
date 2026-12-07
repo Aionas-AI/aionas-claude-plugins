@@ -2,8 +2,9 @@
 # aionas-savings hook: leftover-cleanup (SessionStart, async). AIO-1143 (wave 34).
 # Removes what an earlier Aionas install left behind (the closed list and the
 # per-item markers are in lib/leftovers.sh), but ONLY when the rollout switch
-# leftover_cleanup is on for this person now (W34-3: the person's switch from
-# the last good policy answer, at most 48 hours old, else off). With the switch
+# leftover_cleanup is on for this person now (W34-15: the person's switch from
+# the last good policy answer, at most 48 hours old, else off; on by default for
+# new organizations, off for organizations that existed at the upgrade). With the switch
 # off it removes nothing and writes down, by name only, what it WOULD remove.
 # Every removal is one named file or one empty folder, never a recursive delete.
 # What it did is in health/rollout.leftover_cleanup: state on | off_by_rollout |

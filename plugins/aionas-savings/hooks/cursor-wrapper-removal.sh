@@ -5,10 +5,11 @@
 # ~/.cursor/hooks.json that runs ~/.aionas/agent/cursor-hook.sh (cursor-hook.ps1
 # on Windows). Once the plugin reports Cursor's turns itself (hooks/cursor-report.sh),
 # that wrapper is only a second hook, so this one removes it, and only when ALL
-# of these hold (W34-3: nothing changes a computer unless its switch says so):
+# of these hold (nothing changes a computer unless its switch says so; W34-15):
 #   - the switch cursor_wrapper_removal resolves ON for this person now (the
 #     gateway listed plugin_rollout and turned it on, the answer is at most 48
-#     hours old; default off);
+#     hours old; on by default for new organizations, off for organizations that
+#     existed at the upgrade until turned on, W34-15);
 #   - savings/cursor-reached exists: the gateway answered 200 to a report the
 #     plugin sent from Cursor itself. Without it the wrapper stays (fail closed).
 # What is removed: our entry in hooks.json (every other hook of the member stays,

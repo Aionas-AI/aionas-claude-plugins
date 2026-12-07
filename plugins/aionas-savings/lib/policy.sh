@@ -165,9 +165,10 @@ aionas_policy_has_capability() {
   awk -F '\t' -v c="$1" '$1 == "C" && $2 == c { f = 1; exit } END { exit f ? 0 : 1 }' "$(aionas_savings_dir)/policy.cache" 2>/dev/null
 }
 
-# --- Rollout switches (AIO-1151, W34-3, W34-14) ------------------------------
-# The four behaviors that change something on the computer. Each is off for
-# everyone unless the gateway turned it on for this person: the switch is ON
+# --- Rollout switches (AIO-1151, W34-14, W34-15) ------------------------------
+# The four behaviors that change something on the computer. Each follows the
+# gateway's answer for this person (W34-15: on by default for new organizations,
+# off for organizations that existed at the upgrade, until turned on): the switch is ON
 # only when ALL of these hold, else it is off (fail closed):
 #   - the computer is enrolled (a well-formed alias);
 #   - the last good policy answer listed the capability plugin_rollout (an

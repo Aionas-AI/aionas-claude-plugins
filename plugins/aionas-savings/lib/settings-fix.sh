@@ -20,7 +20,8 @@
 #     backup, every other key byte for byte, a local counter per key, key
 #     names only in the log.
 #   - Only when the rollout switch settings_fix is on for this person
-#     (aionas_policy_rollout_on, W34-3). Off: the drift is computed and
+#     (aionas_policy_rollout_on, W34-15: on by default for new organizations, off
+#     for organizations that existed at the upgrade). Off: the drift is computed and
 #     recorded (key names only), nothing is written.
 #   Health lines (lib/health.sh): settings = in_sync | drifted | unknown with
 #   the drift keys; rollout.settings_fix = off_by_rollout | on | failed, with

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "./keep.sh",
+        "note": "/bin/sh '__AGENT__/cursor-hook.sh'"
+      }
+    ]
+  }
+}

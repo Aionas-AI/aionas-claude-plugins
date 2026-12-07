@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "./audit/before.sh",
+        "timeout": 5
+      }
+    ],
+    "stop": [
+      {
+        "command": "./audit/after.sh"
+      },
+      {
+        "command": "/bin/sh '__AGENT__/cursor-hook.sh'"
+      },
+      {
+        "command": "node /opt/team/notify.js --note \"cursor-hook.sh is not ours\"",
+        "matcher": "x"
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "./fmt.sh"
+      }
+    ]
+  },
+  "somethingElse": {
+    "keep": [1, 2, 3]
+  }
+}

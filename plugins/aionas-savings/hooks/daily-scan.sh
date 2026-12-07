@@ -18,9 +18,11 @@
 # "delegated" in security/egress-manifest.txt, next to the one program this
 # hook starts ("run"), so a change to either shows up in review.
 AIONAS_SCAN_EGRESS='aionas-scan --incremental -> POST /enroll/v1/savings/retro with the enrollment alias: run{source,mode,status,sessions,scanner_version}, totals[]{day,repo,project_path,kind,key,count,sessions,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,tokens,cost_usd}'
-# Prints nothing, exits 0.
+# Prints nothing, exits 0. When the install left scan-deferred and no scan has
+# finished (AIO-1140), it does nothing: first-scan.sh runs the full scan first.
 set -u
 . "$(dirname "$0")/../lib/aionas.sh" 2>/dev/null || exit 0
+. "$AIONAS_LIB/os-arch.sh" 2>/dev/null || exit 0
 aionas_claude_code_only # Claude Code only: exits 0 at once under Cursor (AIO-1077)
 cat >/dev/null 2>&1 || true
 
@@ -42,6 +44,9 @@ bin=$(find_scanner) || exit 0
 [ -n "$bin" ] || exit 0
 dir=$(aionas_savings_dir)
 aionas_mkdir "$dir" || exit 0
+# AIO-1140: the install deferred its scan to the plugin and no scan has finished
+# yet: hooks/first-scan.sh runs the one full scan; today's incremental waits.
+if [ -f "$dir/scan-deferred" ] && [ ! -L "$dir/scan-deferred" ] && ! aionas_scan_completed; then exit 0; fi
 today=$(aionas_day_utc)
 [ "$(cat "$dir/scan.day" 2>/dev/null)" = "$today" ] && exit 0
 aionas_lock_try daily-scan 300 || exit 0

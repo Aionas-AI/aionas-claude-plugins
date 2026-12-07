@@ -49,7 +49,7 @@ test_terminal_prompt_id_is_used_as_before() {
   moved
   t_eq "subagent_sonnet:$TERM_PID" "$(mark_ids)"
   t_rc 0 aionas_requests_flush
-  t_eq "{\"session_id\":\"$SID\",\"prompt_id\":\"$TERM_PID\",\"method\":\"subagent_sonnet\",\"ts\":\"2026-10-20T10:00:00Z\",\"plugin_version\":\"0.7.0\"}" "$(bodies)"
+  t_eq "{\"session_id\":\"$SID\",\"prompt_id\":\"$TERM_PID\",\"method\":\"subagent_sonnet\",\"ts\":\"2026-10-20T10:00:00Z\",\"plugin_version\":\"0.8.0\"}" "$(bodies)"
 }
 
 test_desktop_prompt_without_the_field_is_recorded_with_the_transcripts_id() {
@@ -59,7 +59,7 @@ test_desktop_prompt_without_the_field_is_recorded_with_the_transcripts_id() {
   moved
   t_eq "subagent_sonnet:$TURN1" "$(mark_ids)"
   t_rc 0 aionas_requests_flush
-  t_eq "{\"session_id\":\"$SID\",\"prompt_id\":\"$TURN1\",\"method\":\"subagent_sonnet\",\"ts\":\"2026-10-20T10:00:00Z\",\"plugin_version\":\"0.7.0\"}" "$(bodies)"
+  t_eq "{\"session_id\":\"$SID\",\"prompt_id\":\"$TURN1\",\"method\":\"subagent_sonnet\",\"ts\":\"2026-10-20T10:00:00Z\",\"plugin_version\":\"0.8.0\"}" "$(bodies)"
 }
 
 # The hook runs before Claude Code writes the new prompt's line: at that

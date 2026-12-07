@@ -41,7 +41,7 @@ test_sends_the_g3_body_to_the_health_route() {
   local b; b=$(sent_body)
   t_eq 1 "$(body_get "$b" schema)"
   t_eq 2026-12-08T10:00:00Z "$(body_get "$b" reported_at)"
-  t_eq 0.7.0 "$(body_get "$b" plugin_version)" "read from plugin.json"
+  t_eq 0.8.0 "$(body_get "$b" plugin_version)" "read from plugin.json"
   t_eq z "$(body_type "$b" claude_code_version)" "unknown until the self-check ran"
   local c
   for c in collector tap scanner helpers; do

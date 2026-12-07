@@ -7,10 +7,10 @@
 # it from the final manifest, in manifest order): a name outside it is skipped.
 # Scripts (stamped) first, then the helpers the install keeps in
 # ~/.aionas/agent, then the five scanner builds (kind "binary", no stamp).
-AIONAS_SR_NAMES="aionas-plan-usage.sh aionas-statusline-tap.sh aionas-plan-usage.ps1 aionas-statusline-tap.ps1 aionas-cursor-hooks-reporter.sh aionas-cursor-hooks-reporter.ps1"
+AIONAS_SR_NAMES="aionas-plan-usage.sh aionas-statusline-tap.sh aionas-plan-usage.ps1 aionas-statusline-tap.ps1 aionas-cursor-hooks-reporter.sh aionas-cursor-hooks-reporter.ps1 otel-headers.sh otel-headers.ps1 api-key-helper.sh api-key-helper.ps1 aionas-scan-darwin-arm64 aionas-scan-darwin-amd64 aionas-scan-linux-arm64 aionas-scan-linux-amd64 aionas-scan-windows-amd64.exe"
 # How many manifest entries one run reads (the release step raises it to fit
 # the final manifest).
-AIONAS_SR_MAX_ENTRIES=8
+AIONAS_SR_MAX_ENTRIES=24
 # A scanner build is named aionas-scan-<os>-<arch>[.exe]; it is installed as
 # tools/aionas-scan[.exe] (lib/os-arch.sh), so only this computer's build is
 # ever looked at. These helpers live in the agent folder itself, never in tools/.

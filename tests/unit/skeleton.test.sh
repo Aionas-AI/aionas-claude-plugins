@@ -147,7 +147,9 @@ test_a_wave_34_stub_cannot_ship_in_0_8_0() {
   sed 's/"version": "[^"]*"/"version": "0.8.0"/' "$T_PLUGIN/.claude-plugin/plugin.json" >"$r/aionas-savings/.claude-plugin/plugin.json"
   printf '#!/usr/bin/env bash\n# STUB (wave-34 foundation)\nexit 0\n' >"$r/stub.sh"
   ( T_PLUGIN="$r/aionas-savings"; t_not w34_stub_ok "$r/stub.sh" )
-  t_ok w34_stub_ok "$r/stub.sh"
+  # the shipped plugin is 0.8.0 now: no stub is left anywhere
+  t_not w34_stub_ok "$r/stub.sh"
+  t_eq "" "$(grep -l 'STUB (wave-34 foundation)' "$T_PLUGIN"/hooks/*.sh "$T_PLUGIN"/commands/*.sh 2>/dev/null)" "no wave-34 stub ships"
 }
 
 # The stubs the foundation registers are inert: they print nothing and exit 0,

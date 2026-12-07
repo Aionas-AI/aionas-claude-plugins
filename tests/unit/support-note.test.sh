@@ -56,7 +56,7 @@ test_posts_note_and_exactly_the_listed_metadata() {
   t_eq "metadata note " "$(keys "{\"x\":$b}" x)" "two top-level keys"
   t_eq "The band shows nothing since this morning." "$(get "$b" note)"
   t_eq "band_state chat_tokens claude_code_version methods pending_update plan_route plugin_version policy_synced_at saving_tokens sent_at surface " "$(keys "$b" metadata)"
-  t_eq 0.7.0 "$(get "$b" metadata.plugin_version)"
+  t_eq 0.8.0 "$(get "$b" metadata.plugin_version)"
   t_eq desktop "$(get "$b" metadata.surface)"
   t_eq claude_subscription "$(get "$b" metadata.plan_route)"
   t_eq observe_only "$(get "$b" metadata.band_state)"

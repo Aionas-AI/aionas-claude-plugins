@@ -145,7 +145,11 @@ why=""
 dir=$(aionas_savings_dir)
 aionas_mkdir "$dir" || { echo "Could not write $dir."; exit 1; }
 body="$dir/.bypass.body.$$"
-aionas_override_body "$method" "$secs" "$reason" >"$body"
+# AIO-1147: the bare name of the repository the session runs in
+# (AIONAS_SESSION_CWD, from the mod's $.session.cwd()); sent only to a gateway
+# that lists override_repository, never the folder itself.
+repo=$(aionas_override_repository "${AIONAS_SESSION_CWD:-}" 2>/dev/null) || repo=""
+aionas_override_body "$method" "$secs" "$reason" "" "$repo" >"$body"
 allowed=0
 aionas_policy_self_override_allowed "$method" "$SID" && allowed=1
 

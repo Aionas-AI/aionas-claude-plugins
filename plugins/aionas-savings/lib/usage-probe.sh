@@ -52,6 +52,29 @@ aionas_up_tap_fresh() {
   [ "$_uf_d" -ge 0 ] && [ "$_uf_d" -lt "$AIONAS_UP_INTERVAL" ]
 }
 
+# aionas_up_mod_fresh NOW: exit 0 when the mod (hooks/usage.tsx, wave 34,
+# AIO-1134) posted or confirmed a rate-limit figure less than 4 hours ago
+# (savings/usage/mod.last, lines "epoch kind pct reset seen"). The probe is the
+# fallback for a computer whose mod posts nothing; it never runs next to a mod
+# that does, so nothing is counted twice.
+aionas_up_mod_fresh() {
+  _um_t=$(awk -F '\t' '{ for (i = 1; i <= 5; i += 4) if ($i ~ /^[0-9]+$/ && $i + 0 > m) m = $i + 0 } END { print m + 0 }' \
+    "$(aionas_savings_dir)/usage/mod.last" 2>/dev/null)
+  aionas_is_uint "${_um_t:-x}" && [ "$_um_t" -gt 0 ] || return 1
+  _um_d=$(($1 - _um_t))
+  [ "$_um_d" -ge 0 ] && [ "$_um_d" -lt "$AIONAS_UP_INTERVAL" ]
+}
+
+# aionas_up_health CODE [ok]: record the probe's result in health/usage_probe
+# (a token, never text). The last-ok time moves only with "ok".
+aionas_up_health() {
+  _uh_at=$(awk -F '\t' 'NR == 1 { print $3; exit }' "$(aionas_savings_dir)/health/usage_probe" 2>/dev/null)
+  aionas_is_uint "${_uh_at:-x}" || _uh_at=0
+  [ "${2:-}" = ok ] && _uh_at=$(aionas_now)
+  aionas_health_set usage_probe "$1" - "$_uh_at" "$1" >/dev/null 2>&1
+  return 0
+}
+
 # aionas_up_stamp_fresh NOW: exit 0 when a probe started less than 4 hours ago.
 aionas_up_stamp_fresh() {
   _us_t=$(cat "$(aionas_savings_dir)/usage-probe.last" 2>/dev/null)
@@ -213,8 +236,8 @@ aionas_up_bin_version() {
 # these names and rejects the whole batch (and the flush then drops every
 # pending row), so it never goes through aionas_counter_inc.
 aionas_up_count() { aionas_local_count "$1"; }
-aionas_up_too_large() { aionas_up_count usage_probe_too_large; }
-aionas_up_bad_text() { aionas_up_count usage_probe_bad_text; }
+aionas_up_too_large() { aionas_up_count usage_probe_too_large; aionas_up_health too_large; }
+aionas_up_bad_text() { aionas_up_count usage_probe_bad_text; aionas_up_health bad_text; }
 
 # aionas_up_utf8_ok: stdin is one line of bytes; success only if it is valid
 # UTF-8 (shortest forms, no surrogates, nothing above U+10FFFF). tr maps every
@@ -296,6 +319,7 @@ aionas_up_run() {
   _r_now=$(aionas_now)
   aionas_up_stamp_fresh "$_r_now" && return 0
   aionas_up_tap_fresh "$_r_now" && return 0
+  if aionas_up_mod_fresh "$_r_now"; then aionas_up_health skipped_mod_fresh; return 0; fi
 
   # The Claude login file: an API key or no subscription has no plan figure
   # (and /usage would print the cost view), so nothing is started for it. A
@@ -322,7 +346,7 @@ EOF
     _r_orgname=$(printf '%s\n' "$_r_flat" | awk -F '\t' '$1 == "oauthAccount.organizationName" && $2 == "s" { print $3; exit }' | _pr_clean_name)
   fi
 
-  _r_bin=$(aionas_up_find_bin) || return 0
+  _r_bin=$(aionas_up_find_bin) || { aionas_up_health no_binary; return 0; }
 
   aionas_lock_try usage-probe 120 || return 0
   _up_lockheld=1
@@ -331,6 +355,7 @@ EOF
   # Another start may have won the race between the first check and the lock.
   aionas_up_stamp_fresh "$_r_now" && return 0
   aionas_up_tap_fresh "$_r_now" && return 0
+  aionas_up_mod_fresh "$_r_now" && return 0
 
   # The fixed private working folder (the child leaves one empty memory/ dir
   # under the projects folder of its cwd, so it always runs from the same place).
@@ -371,6 +396,7 @@ EOF
     if [ $(($(date +%s) - _r_t0)) -gt "$_r_limit" ]; then
       # Too slow: stop it and send nothing; partial output is never parsed.
       aionas_up_cleanup
+      aionas_up_health child_timeout
       return 0
     fi
     # Too much output: stop it now, so a flooding child cannot fill the disk
@@ -390,7 +416,7 @@ EOF
   _r_size=$(wc -c <"$_up_out" 2>/dev/null | tr -d ' ')
   aionas_is_uint "${_r_size:-x}" || return 0
   if [ "$_r_size" -gt "$AIONAS_UP_MAX_BYTES" ]; then aionas_up_too_large; return 0; fi
-  [ "$_r_rc" = 0 ] || return 0
+  [ "$_r_rc" = 0 ] || { aionas_up_health child_failed; return 0; }
   # Only a successful /usage is sent: local_command "usage", is_error false and
   # a result string, all at the top level. The text itself is not looked at.
   _r_flat=$(aionas_json_flatten "$_up_out" 2>/dev/null) || return 0
@@ -399,6 +425,7 @@ EOF
     [ "$(printf '%s\n' "$_r_flat" | aionas_json_type is_error)" != b ] ||
     [ "$(printf '%s\n' "$_r_flat" | aionas_json_get is_error)" != false ] ||
     [ "$(printf '%s\n' "$_r_flat" | aionas_json_type result)" != s ]; then
+    aionas_up_health not_usage_result
     return 0
   fi
   # The result as Claude Code wrote it: the raw JSON text between the quotes
@@ -440,6 +467,10 @@ EOF
   printf '{"tool":"claude_code","source":"usage_cmd","observed_at":"%s"%s,"windows":[{"kind":"weekly_all","window_minutes":10080}],"usage_raw":"%s"}' \
     "$_r_observed" "$_r_who" "$_r_raw" >"$_up_body"
   _r_raw=""
-  aionas_http POST /cc-quota/v1/samples "$_up_body" "$_up_resp" >/dev/null 2>&1
+  if aionas_http POST /cc-quota/v1/samples "$_up_body" "$_up_resp" >/dev/null 2>&1; then
+    aionas_up_health ok ok
+  else
+    aionas_up_health send_failed
+  fi
   return 0
 }

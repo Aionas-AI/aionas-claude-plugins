@@ -13,7 +13,11 @@
 # sources it while AIONAS_USAGE_PROBE is set (including this one), so nothing
 # runs twice. Not enrolled, no claude binary, an API-key login, an error result
 # or a result over 32 KiB: nothing is sent (the too-large case is counted
-# locally). Prints nothing, always exits 0. Details: lib/usage-probe.sh.
+# locally). Wave 34 (AIO-1134): the probe is the FALLBACK. While the mod
+# (hooks/usage.tsx) has posted or confirmed a rate-limit figure in the last
+# 4 hours (savings/usage/mod.last) no child is started; the result is recorded
+# as a code in health/usage_probe. Prints nothing, always exits 0. Details:
+# lib/usage-probe.sh.
 set -u
 . "$(dirname "$0")/../lib/aionas.sh" 2>/dev/null || exit 0
 aionas_claude_code_only # Claude Code only: exits 0 at once under Cursor (AIO-1077)

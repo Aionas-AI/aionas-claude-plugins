@@ -1,0 +1,13 @@
+{
+  "conversation_id": "conv\"},\"x\":{\"a",
+  "generation_id": "gen with spaces",
+  "model": "grok-4.7-high",
+  "model_id": "bad\"model",
+  "status": "ok\\u0022",
+  "input_tokens": -5,
+  "output_tokens": 12.5,
+  "cache_read_tokens": "7",
+  "session_id": "00000000-0000-4000-8000-0000000c0021",
+  "hook_event_name": "stop",
+  "cursor_version": "3.23.23"
+}

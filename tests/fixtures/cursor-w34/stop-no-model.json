@@ -1,0 +1,7 @@
+{
+  "conversation_id": "00000000-0000-4000-8000-0000000c0031",
+  "generation_id": "00000000-0000-4000-8000-0000000c0032",
+  "status": "aborted",
+  "hook_event_name": "stop",
+  "cursor_version": "3.23.23"
+}

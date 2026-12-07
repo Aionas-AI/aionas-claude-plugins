@@ -1,0 +1,24 @@
+{
+  "conversation_id": "00000000-0000-4000-8000-0000000c0011",
+  "generation_id": "00000000-0000-4000-8000-0000000c0012",
+  "model": "claude-4.5-sonnet",
+  "model_id": "claude-4.5-sonnet",
+  "model_params": {
+    "reasoning_effort": "medium"
+  },
+  "status": "completed",
+  "input_tokens": 1200,
+  "output_tokens": 340,
+  "cache_read_tokens": 0,
+  "session_id": "00000000-0000-4000-8000-0000000c0011",
+  "hook_event_name": "stop",
+  "cursor_version": "3.23.23",
+  "workspace_roots": ["/Users/member/secret-project"],
+  "user_email": "member@example.test",
+  "transcript_path": "/Users/member/.cursor/projects/secret-project/agent-transcripts/x.jsonl",
+  "prompt": "PROMPT-TEXT-MUST-NOT-LEAVE",
+  "response": "REPLY-TEXT-MUST-NOT-LEAVE",
+  "tool_name": "Shell",
+  "command": "COMMAND-TEXT-MUST-NOT-LEAVE",
+  "future_cursor_field": "UNKNOWN-FIELD-MUST-NOT-LEAVE"
+}

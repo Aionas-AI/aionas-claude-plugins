@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:/Users/member/.aionas/agent/cursor-hook.ps1\""
+      },
+      {
+        "command": "./keep.sh"
+      }
+    ]
+  }
+}

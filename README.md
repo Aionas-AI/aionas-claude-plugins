@@ -15,6 +15,8 @@ It also reports which Claude plan this computer is signed in to (the plan id, an
 
 The one install (`aionas-install.sh` / `.ps1`) registers this marketplace with auto-update, enables the plugin, and writes the settings a plugin cannot carry.
 
+Four behaviors change something on the computer itself (correcting Claude Code settings from a closed list, cleaning leftovers of old installs, removing the Cursor wrapper, turning auto-update off). They follow the organization's rollout switches: on for new organizations; for organizations that were already customers they stay off until Aionas turns them on with you. An emergency switch on the server stops them, a policy answer older than 48 hours counts as off, and a gateway that does not offer the switches leaves all four off (0.8.0).
+
 Without the one install the plugin does nothing: no method acts and the band stays hidden until the computer is enrolled (0.4.1).
 
 **Install by hand** (the same two steps the one install does, in a Claude Code session):

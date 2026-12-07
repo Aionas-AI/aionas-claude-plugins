@@ -627,7 +627,7 @@ export function drawBand($: EngineInterface, e: RenderInput<'AbovePrompt', 'term
     if (!isSaved(s)) {
       parts.push(hoverPart('aionas-first', <Text dimColor>{STRINGS.noSaving}</Text>, STRINGS.noSavingTip, open))
     } else {
-      const fig = s.kind === 'api_value' ? `${fmtTokens(s.sinceTokens ?? 0)}${tier === 'narrow' ? '' : ' tokens'}` : fmtUsd(s.sinceUsd)
+      const fig = s.kind === 'api_value' ? (s.sinceTokens === null ? '—' : `${fmtTokens(s.sinceTokens)}${tier === 'narrow' ? '' : ' tokens'}`) : fmtUsd(s.sinceUsd)
       const since = dayLabel(s.sinceDate)
       const updated = s.asOf > 0 ? `, updated ${hhmm(s.asOf, f.tzOffset)}` : ''
       const tip =

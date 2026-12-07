@@ -84,13 +84,61 @@ aionas_cmd_reason() {
     }'
 }
 
-# aionas_override_body METHOD SECONDS REASON [EFFORT]: the request body of
-# POST /enroll/v1/savings/overrides.
+# aionas_override_body METHOD SECONDS REASON [EFFORT] [REPOSITORY]: the
+# request body of POST /enroll/v1/savings/overrides. REPOSITORY (AIO-1147,
+# wave 34) is the bare name of the repository the method was turned off in; it
+# goes in the body only when the gateway lists the capability
+# override_repository (an older gateway's strict decoder answers 400 to an
+# unknown field) and only as a bare name (^[A-Za-z0-9._-]{1,100}$, never a URL
+# or a path). A queued body keeps it; the flush strips it when the capability
+# is gone by then.
 aionas_override_body() {
   printf '{"method_id":"%s","duration_seconds":%s' "$1" "$2"
   [ -n "${4:-}" ] && printf ',"params":{"effort":"%s"}' "$4"
   [ -n "$3" ] && printf ',"reason":%s' "$(aionas_json_escape "$3")"
+  if [ -n "${5:-}" ] && aionas_override_repo_ok "$5" && aionas_policy_has_capability override_repository; then
+    printf ',"repository":"%s"' "$5"
+  fi
   printf '}\n'
+}
+
+# aionas_override_repo_ok NAME: a bare repository name the gateway accepts.
+aionas_override_repo_ok() {
+  case "${1:-}" in '' | *[!A-Za-z0-9._-]*) return 1 ;; esac
+  [ ${#1} -le 100 ]
+}
+
+# aionas_override_repository DIR: print the bare name of the repository DIR is
+# in (exit 0), the derivation of hooks/git-event.sh: the origin remote (else
+# the first remote), its last path segment, ".git" stripped. Exit 1 (prints
+# nothing) outside a git working directory, without a remote, or when the name
+# has other characters. Only the bare name ever leaves this function.
+aionas_override_repository() {
+  [ -n "${1:-}" ] && [ -d "$1" ] || return 1
+  command -v git >/dev/null 2>&1 || return 1
+  _or_r=$(
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+    [ "$(git -C "$1" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || exit 1
+    _or_m=origin
+    git -C "$1" remote get-url origin >/dev/null 2>&1 || _or_m=$(git -C "$1" remote 2>/dev/null | head -n 1)
+    [ -n "$_or_m" ] || exit 1
+    git -C "$1" remote get-url "$_or_m" 2>/dev/null
+  ) || return 1
+  _or_r=${_or_r%/}
+  _or_r=${_or_r##*/}
+  _or_r=${_or_r##*:}
+  _or_r=${_or_r%.git}
+  aionas_override_repo_ok "$_or_r" || return 1
+  printf '%s\n' "$_or_r"
+}
+
+# aionas_override_strip_repository FILE: take "repository" out of a queued
+# body. Exit 0 when FILE holds none afterwards.
+aionas_override_strip_repository() {
+  grep -q '"repository"' "$1" 2>/dev/null || return 0
+  _os_t=$(sed 's/,"repository":"[A-Za-z0-9._-]*"//' "$1") || return 1
+  printf '%s\n' "$_os_t" | aionas_write_atomic "$1" || return 1
+  ! grep -q '"repository"' "$1"
 }
 
 # aionas_override_post BODY_FILE: send it once (3 s connect, 5 s total).
@@ -143,6 +191,12 @@ aionas_override_flush_pending() {
   for _of_f in $(ls -1 "$_of_dir" 2>/dev/null | grep '\.json$' | sort -n); do
     [ "$_of_n" -lt "${1:-3}" ] || break
     _of_n=$((_of_n + 1))
+    # A body queued with "repository" while the gateway listed
+    # override_repository: without the capability now, the field goes (an
+    # older gateway would answer 400 and the override would be dropped).
+    if ! aionas_policy_has_capability override_repository; then
+      aionas_override_strip_repository "$_of_dir/$_of_f" || break
+    fi
     _of_r=$(aionas_override_post "$_of_dir/$_of_f")
     _of_rc=$?
     set -- "${1:-3}" $_of_r

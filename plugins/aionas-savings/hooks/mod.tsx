@@ -1,12 +1,16 @@
 // aionas-savings mod (Claude Code 2.1.299 function hooks). Owners: AIO-855, AIO-859.
 //
 // - The aionas mod band above the prompt (terminal and desktop; VS Code draws
-//   no mod in 2.1.299), drawn by hooks/band.tsx per the wave-24 mod spec: one
-//   line by default with More (M1), per-method chips whose one click bypasses
-//   that method for 1 hour or ends my bypass (M3), the effort chip with the
-//   higher-effort window's countdown, and the warning row with /compact above
-//   compact_at. /compact runs only when pressed: never automatically. No
-//   thumbs up/down and no "pause all" in this wave (W24-5, M3).
+//   no mod), drawn by hooks/band.tsx (wave 34, AIO-1150): one line, the
+//   brand, one figure and "›", the whole line opening the side panel
+//   (hooks/panel.tsx); a method you turned off with "back on", the
+//   higher-effort window, What's new once per version (a seen-version atom,
+//   the notes from CHANGELOG.md), the update marker and its button (AIO-1146,
+//   commands/aionas-update.sh), and at most one alert row (the 5-hour window >
+//   a cold chat > a big chat) whose reason is the action's hover. Observe only
+//   (no method on, W34-6): tokens used today on this computer (summed from
+//   the turns' usage, kept by the band's script), the 5-hour %, the seat; never
+//   a saving. /compact runs only when pressed: never automatically.
 // - The slash commands /aionas-bypass and /aionas-xhigh, answered here without
 //   a model turn; the work is done by commands/*.sh, run by argument vector
 //   (no shell), so nothing the person types is ever parsed by a shell.
@@ -59,9 +63,10 @@ import {
   parseLimit,
   routeOf,
 } from './band.tsx'
-import type { Action, ActionResult, Facts, LimitFact } from './band.tsx'
+import type { Action, ActionResult, Facts, LimitFact, Notes, UpdateView, WhatsNewView } from './band.tsx'
+import { STRINGS, parseNotes } from './band.tsx'
 import { registerPanel } from './panel.tsx'
-import { shareBash } from './shared.ts'
+import { PANE_ID, shareBash, sharedState } from './shared.ts'
 import { registerUsage } from './usage.tsx'
 
 type Grant = 'high' | 'xhigh' | 'max' | 'free'
@@ -173,10 +178,18 @@ const st = {
   facts: undefined as Facts | undefined,
   listed: Promise.resolve(),
   refreshing: undefined as Promise<void> | undefined,
-  isFull: false,
   contextTokens: 0,
   contextWindow: 0,
-  laterAt: 0,
+  // Wave 34 (P1a): tokens of the turns that ended since the last read (the
+  // band's script adds them to today's figure), the Update press in flight,
+  // the What's-new seen version (undefined: not read yet; null: no atoms on
+  // this engine) and its card, and the release notes read per version.
+  pendingTokens: 0,
+  isUpdating: false,
+  seenVersion: undefined as string | null | undefined,
+  isWhatsNewOpen: false,
+  notes: {} as { running?: Notes; latest?: Notes },
+  notesAsked: {} as { running?: string; latest?: string },
   // AIO-1022: the /compact the band started and is waiting on (one at a time
   // per session): the context size when it was pressed, and the timer that
   // gives the button back if no new size ever shows.
@@ -256,14 +269,14 @@ async function resolveBash($: EngineInterface): Promise<void> {
   if (found !== undefined) await $.process.run([found, '-c', RECORD_BASH, '_', found], { timeoutMs: 5000 }).catch(() => undefined)
 }
 
-async function run($: EngineInterface, argv: string[], env: Record<string, string> = {}): Promise<Ran> {
+async function run($: EngineInterface, argv: string[], env: Record<string, string> = {}, timeoutMs = 15000): Promise<Ran> {
   await sessionId($)
   if (st.resolving === undefined) st.resolving = resolveBash($).catch(() => undefined)
   await st.resolving
   shareBash(st.bash, st.isBashMissing)
   if (st.isBashMissing) return { code: 127, out: '' }
   try {
-    const r = await $.process.run([st.bash, ...argv], { timeoutMs: 15000, env: { ...env, AIONAS_SESSION_ID: st.sid } })
+    const r = await $.process.run([st.bash, ...argv], { timeoutMs, env: { ...env, AIONAS_SESSION_ID: st.sid } })
     return { code: r.exitCode, out: r.stdout.trim() }
   } catch {
     return { code: 127, out: '' }
@@ -366,14 +379,20 @@ async function subagentCount($: EngineInterface, outcome: 'moved' | 'kept' | und
 function refresh($: EngineInterface): Promise<void> {
   if (st.refreshing !== undefined) return st.refreshing
   const p = (async () => {
-    const r = await bypass($, ['--band'])
+    // The turns' tokens since the last read go to today's figure (given back
+    // when the read fails, so none is lost or counted twice).
+    const add = st.pendingTokens
+    st.pendingTokens = 0
+    const r = await bypass($, add > 0 ? ['--band', '--add-tokens', String(add)] : ['--band'])
     // AIO-1083: the limit guard's reading, after the facts (its toast tells
     // the time in this computer's clock).
     if (r.code !== 0 || r.out === '') {
+      st.pendingTokens += add
       await readLimit($)
       return
     }
     st.facts = parseBand(r.out)
+    await syncRelease($, st.facts)
     await readLimit($)
     const isOpen = isCounting(st.facts)
     if (isOpen && st.countdown === undefined) st.countdown = $.clock.every(15_000, () => void drawnRefresh($))
@@ -454,7 +473,6 @@ async function adoptNewSession($: EngineInterface, old: string): Promise<void> {
     if (id !== old) {
       st.sid = id
       st.contextTokens = 0
-      st.laterAt = 0
       // The old session's compaction and action line belong to it.
       endCompact($)
       st.action = undefined
@@ -481,8 +499,9 @@ async function done($: EngineInterface): Promise<Ran> {
 }
 
 // "Continue in a new conversation". Where neither way works, the starting
-// prompt is copied for the person to paste.
-async function newChat($: EngineInterface, surface: string | undefined): Promise<void> {
+// prompt is copied for the person to paste. Exported (with compactNow) under
+// a stable name for the side panel's "This chat" actions (LANES §6 P1b).
+export async function newChat($: EngineInterface, surface: string | undefined): Promise<void> {
   const old = await sessionId($)
   const r = await handoff($, ['prompt', old])
   if (r.code !== 0 || r.out === '') {
@@ -544,7 +563,7 @@ function endCompact($: EngineInterface): void {
 // "Compacting…" label until the context size moves down, command.run fails,
 // or the give-back timer runs out. A /compact the person types never comes
 // through here: only a press counts (AIO-1023, one count event per press).
-async function compactNow($: EngineInterface): Promise<void> {
+export async function compactNow($: EngineInterface): Promise<void> {
   if (st.compacting !== undefined) return
   const state = { before: st.contextTokens, timer: undefined as { cancel: () => void } | undefined }
   st.compacting = state
@@ -581,9 +600,136 @@ function settleCompact($: EngineInterface): boolean {
   return true
 }
 
-function redraw($: EngineInterface, change: () => void): void {
-  change()
+// --- Wave 34 (lane P1a): the side panel, What's new, the update marker,
+// tokens used today.
+
+// The side panel (hooks/panel.tsx). An engine older than 2.1.330 has no
+// $.ui.open: the call throws there and the press does nothing (the engine's
+// checker allows no typeof on a $ noun, so every newer call is a try).
+async function openPanel($: EngineInterface): Promise<void> {
+  try {
+    await $.ui.open({ id: PANE_ID, title: 'Aionas' })
+  } catch {}
+}
+
+// The What's-new seen version (an atom, $.state). undefined on an engine
+// without atoms: What's new is then never shown.
+async function readSeen($: EngineInterface): Promise<string | undefined> {
+  try {
+    const r = await $.state.get({ plugin: 'aionas-savings', key: 'whatsNewSeenVersion' } as const)
+    return typeof r.value === 'string' ? r.value : ''
+  } catch {
+    return undefined
+  }
+}
+
+async function writeSeen($: EngineInterface, version: string): Promise<boolean> {
+  try {
+    await $.state.set({ plugin: 'aionas-savings', key: 'whatsNewSeenVersion' } as const, version)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// After each read of the facts (never while drawing: a write is refused
+// there). A first install records its version silently and shows nothing; a
+// computer that ran an older version (its copy still in Claude Code's cache)
+// records that older one, so What's new shows until "Got it". The notes of
+// a version are read once, when something will show them.
+async function syncRelease($: EngineInterface, f: Facts): Promise<void> {
+  const v = f.release.version
+  if (v !== undefined && st.seenVersion !== null) {
+    if (st.seenVersion === undefined) {
+      const seen = await readSeen($)
+      st.seenVersion = seen === undefined ? null : seen
+    }
+    if (st.seenVersion === '') {
+      const first = f.release.prev ?? v
+      if (await writeSeen($, first)) st.seenVersion = first
+      else st.seenVersion = null
+    }
+  }
+  if (whatsNewVersion() !== undefined) await loadNotes($, 'running', v as string)
+  const latest = f.update.latest
+  if (latest !== undefined && f.update.state !== 'none') await loadNotes($, 'latest', latest)
+}
+
+async function loadNotes($: EngineInterface, which: 'running' | 'latest', version: string): Promise<void> {
+  if (st.notesAsked[which] === version) return
+  st.notesAsked[which] = version
+  const r = await run($, [script($.plugin.root, 'commands/aionas-update.sh'), '--notes', which])
+  const notes = r.code === 0 ? parseNotes(r.out) : undefined
+  if (notes !== undefined) st.notes[which] = notes
+}
+
+// The version What's new is due for, or undefined.
+function whatsNewVersion(): string | undefined {
+  const v = st.facts?.release.version
+  if (v === undefined || typeof st.seenVersion !== 'string' || st.seenVersion === '' || st.seenVersion === v) return undefined
+  return v
+}
+
+async function gotIt($: EngineInterface): Promise<void> {
+  const v = st.facts?.release.version
+  if (v === undefined) return
+  st.isWhatsNewOpen = false
+  if (await writeSeen($, v)) st.seenVersion = v
   $.ui.invalidate('ui.render')
+}
+
+// The Update button: commands/aionas-update.sh through run() (no new mod
+// API), at most 120 s plus a margin; "Updating…" meanwhile. Its one line is
+// the toast; the next read of the facts shows installed or failed.
+async function pressUpdate($: EngineInterface): Promise<void> {
+  if (st.isUpdating) return
+  st.isUpdating = true
+  $.ui.invalidate('ui.render')
+  let r: Ran = { code: 127, out: '' }
+  try {
+    r = await run($, [script($.plugin.root, 'commands/aionas-update.sh')], {}, 130_000)
+  } finally {
+    st.isUpdating = false
+  }
+  $.ui.toast(r.out || 'The update did not finish. This version keeps working.')
+  await refresh($)
+}
+
+// What a turn used (its requests' input, output and cache tokens), added to
+// today's figure at the next read. Only numbers; an engine that gives no
+// usage adds nothing.
+export const turnTokens = (u: unknown): number => {
+  if (u === null || typeof u !== 'object') return 0
+  const o = u as Record<string, unknown>
+  let n = 0
+  for (const k of ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
+    const x = o[k]
+    if (typeof x === 'number' && Number.isFinite(x) && x > 0) n += Math.floor(x)
+  }
+  return n
+}
+
+// The 5-hour window the observe-only band shows: the mod's own reading
+// (hooks/usage.tsx, through shared.ts) while fresh, else the tap's.
+function fiveHourOf(f: Facts): { pct: number; reset: number } | undefined {
+  const w = sharedState().usage.fiveHour
+  if (w !== undefined && w.resetsAt > f.now && f.now - w.at < 4 * 3600 && Number.isFinite(w.pct))
+    return { pct: Math.max(0, Math.round(w.pct)), reset: w.resetsAt }
+  return f.usage5h
+}
+
+function updateView(f: Facts): UpdateView | undefined {
+  const latest = f.update.latest
+  if (latest === undefined) return undefined
+  const notes = st.notes.latest
+  if (st.isUpdating) return { latest, state: 'updating', hasButton: false, notes }
+  if (f.update.state === 'none') return undefined
+  return { latest, state: f.update.state, hasButton: f.update.hasButton, notes }
+}
+
+function whatsNewView(): WhatsNewView | undefined {
+  const v = whatsNewVersion()
+  return v === undefined ? undefined : { version: v, isOpen: st.isWhatsNewOpen, notes: st.notes.running }
 }
 
 export const register: Register = on => {
@@ -741,6 +887,9 @@ export const register: Register = on => {
   // shows within seconds, not at the next 30 s read.
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    // Tokens used today (W34-14): every turn's own requests, the main loop's
+    // and each sub-agent's, counted on this computer only.
+    st.pendingTokens += turnTokens((e as { usage?: unknown }).usage)
     if (e.agentId === undefined) {
       void refresh($)
       $.clock.after(20_000, () => void refresh($))
@@ -776,37 +925,44 @@ export const register: Register = on => {
     if (st.facts === undefined) await st.listed
     const facts = st.facts
     if (facts === undefined && st.isBashMissing) return drawNotice($, e, NO_GIT_BASH)
-    if (facts === undefined || facts.methods.length === 0) return next(e)
+    // Not enrolled: no facts, no band (as before). Every enrolled computer
+    // draws it, observe only included (W34-6).
+    if (facts === undefined) return next(e)
     return drawBand(
       $,
       e,
       {
         facts,
         route: routeOf(st.baseUrl, facts.gatewayHost),
-        isFull: st.isFull,
         isWorking: e.props.isWorking,
         columns: e.props.bodyColumns,
         sessionLevel: shownLevel(),
         isGranted: (await st.grant) !== 'high',
         contextTokens: st.contextTokens,
         contextWindow: st.contextWindow,
-        laterAt: st.laterAt,
         isCompacting: st.compacting !== undefined,
         action: st.action,
         limit: st.limit,
+        fiveHour: fiveHourOf(facts),
+        whatsNew: whatsNewView(),
+        update: updateView(facts),
       },
       {
-        chip: a => void press($, a),
-        more: () => redraw($, () => (st.isFull = true)),
-        less: () => redraw($, () => (st.isFull = false)),
-        xhigh: () => void press($, { kind: 'xhigh', method: 'effort_default' }),
+        open: () => void openPanel($),
+        end: method => void press($, { kind: 'end', method }),
         compact: () => void compactNow($),
-        later: () => redraw($, () => (st.laterAt = st.contextTokens + 50_000)),
         done: () =>
           void done($)
             .then(r => $.ui.toast(r.out || 'aionas could not run (bash was not found).'))
             .catch(() => undefined),
         newChat: () => void newChat($, e.surface).catch(() => undefined),
+        sonnet: () => $.ui.toast(STRINGS.sonnetToast),
+        update: () => void pressUpdate($).catch(() => undefined),
+        whatsNew: () => {
+          st.isWhatsNewOpen = !st.isWhatsNewOpen
+          $.ui.invalidate('ui.render')
+        },
+        gotIt: () => void gotIt($).catch(() => undefined),
       },
     )
   })

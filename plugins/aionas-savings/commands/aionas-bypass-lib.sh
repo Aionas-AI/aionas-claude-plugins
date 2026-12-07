@@ -404,9 +404,91 @@ aionas_band_handoff() {
     }' "$_bh_dir/$1.state"
 }
 
-# aionas_band SESSION_ID: everything the band draws (mod spec §5, --band),
-# tab separated, numbers and names only. Leads with "clock <now> <utc offset
-# seconds>" so the band shows local times the way this computer does.
+# --- Wave 34 (lane P1a, AIO-1150, AIO-1146): the observe-only band, the
+# seat, the 5-hour figure, What's new and the update marker. Local files only;
+# numbers, versions and closed-set names.
+
+# Tokens used today (W34-6, W34-14): summed on this computer from what Claude
+# Code gives the mod per turn (the mod passes the turns' totals with
+# --band --add-tokens N); one "<local day> <tokens>" row per add, kept for
+# the local day only. Never sent anywhere.
+AIONAS_BAND_TOKENS_MAX=1000000000000
+
+# aionas_band_local_day: the local calendar day as a day number (UTC offset
+# applied), so the figure starts over at local midnight.
+aionas_band_local_day() {
+  awk -v t="$(aionas_now)" -v off="$(aionas_band_tz_offset)" 'BEGIN { printf "%d\n", int((t + off) / 86400) }' </dev/null
+}
+
+# aionas_band_observe [ADD]: add ADD tokens to today's figure (a positive
+# whole number, else nothing is added), then "observe <tokens today|->": "-"
+# when nothing was counted today (F10: not measured, never 0).
+aionas_band_observe() {
+  _bo_dir="$(aionas_savings_dir)/band"
+  _bo_f="$_bo_dir/tokens-today.tsv"
+  _bo_day=$(aionas_band_local_day)
+  if aionas_is_uint "${1:-}" && [ "$1" -gt 0 ] && [ "$1" -le "$AIONAS_BAND_TOKENS_MAX" ] && aionas_mkdir "$_bo_dir"; then
+    (umask 077 && printf '%s\t%s\n' "$_bo_day" "$1" >>"$_bo_f") 2>/dev/null
+  fi
+  _bo_sum=-
+  if [ -f "$_bo_f" ]; then
+    _bo_sum=$(awk -F '\t' -v d="$_bo_day" '
+      NF == 2 && $1 == d && $2 ~ /^[0-9]+$/ { s += $2 }
+      $1 != d { old = 1 }
+      END { printf "%s\n", (s > 0) ? sprintf("%.0f", s) : "-"; exit old ? 3 : 0 }' "$_bo_f")
+    # Rows of an earlier day go (under a lock; a row added meanwhile waits
+    # for the next read).
+    if [ $? -eq 3 ] && aionas_lock_try band-tokens 10; then
+      awk -F '\t' -v d="$_bo_day" 'NF == 2 && $1 == d' "$_bo_f" | aionas_write_atomic "$_bo_f"
+      aionas_lock_release band-tokens
+    fi
+  fi
+  printf 'observe\t%s\n' "$_bo_sum"
+}
+
+# aionas_band_seat: "seat <plan|->", the Claude seat the plan report found
+# on this computer (hooks/plan-report.sh keeps it as the first field of
+# plan-report.last); "-" when not detected.
+aionas_band_seat() {
+  _bs=$(sed -n '1p' "$(aionas_savings_dir)/plan-report.last" 2>/dev/null)
+  _bs=${_bs%%|*}
+  case "$_bs" in
+    pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
+    *) _bs=- ;;
+  esac
+  printf 'seat\t%s\n' "$_bs"
+}
+
+# aionas_band_usage5h: "usage5h <whole pct|-> <reset epoch|0>", the 5-hour
+# window from the status-line tap's last fresh reading (the limit guard's own
+# reader, lib/limit-guard.sh); the mod prefers its own newer reading.
+aionas_band_usage5h() {
+  _bu=""
+  if . "$AIONAS_LIB/limit-guard.sh" 2>/dev/null; then
+    _bu=$(aionas_lg_read "$(aionas_lg_five_file)" "$AIONAS_LG_FIVE_SPAN" "$(aionas_now)") || _bu=""
+  fi
+  case "$_bu" in
+    *" "*) printf 'usage5h\t%s\t%s\n' "${_bu% *}" "${_bu#* }" ;;
+    *) printf 'usage5h\t-\t0\n' ;;
+  esac
+}
+
+# aionas_band_release: "whatsnew <running version|-> <previous version|->"
+# (the mod shows What's new once per new version; a first install has no
+# previous version, lib/update.sh) and the update marker's
+# "update <latest|-> <state> <button 0|1>".
+aionas_band_release() {
+  . "$AIONAS_LIB/update.sh" 2>/dev/null || return 0
+  _br_v=$(aionas_plugin_version)
+  printf '%s\n' "$_br_v" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' || _br_v=-
+  printf 'whatsnew\t%s\t%s\n' "$_br_v" "$(aionas_update_prev_version)"
+  aionas_update_state
+}
+
+# aionas_band SESSION_ID [ADD_TOKENS]: everything the band draws (mod spec §5,
+# --band), tab separated, numbers and names only. Leads with "clock <now>
+# <utc offset seconds>" so the band shows local times the way this computer
+# does.
 aionas_band() {
   aionas_enroll_has_alias || return 0
   aionas_bypass_apply_ends "$1" >/dev/null 2>&1
@@ -415,6 +497,10 @@ aionas_band() {
   aionas_band_methods "$1"
   aionas_band_handoff "$1"
   printf 'gateway_host\t%s\n' "$(aionas_band_gateway_host)"
+  aionas_band_observe "${2:-}"
+  aionas_band_seat
+  aionas_band_usage5h
+  aionas_band_release
 }
 
 # aionas_request_add METHOD: remember a request sent (or queued) for approval,

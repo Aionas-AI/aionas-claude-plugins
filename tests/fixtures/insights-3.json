@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "lang": "en",
+  "as_of": "2026-12-08T06:00:00Z",
+  "window": {"from": "2026-12-01", "to": "2026-12-07", "days": 7},
+  "billing": "subscription",
+  "route": "otel",
+  "coverage": {"days_with_data": 7, "sessions": 23, "enough": true, "truncated": false},
+  "facts": {"long_chat_days": 4, "long_chat_peak_tokens": 238000, "compactions": 1, "turns_total": 812, "turns_opus_share_pct": 94, "turns_short_share_pct": 51},
+  "recommendations": [
+    {
+      "id": "compact_earlier",
+      "kind": "compact_earlier",
+      "template_id": "compact_earlier.v1",
+      "title": "Compact around 150K tokens",
+      "body": "4 of your last 7 days had a chat past 200K tokens and you compacted once; compacting around 150K saves about 30M tokens a week.",
+      "params": {"days": 4, "window_days": 7, "compactions": 1, "gain": 30000000},
+      "gain": {"unit": "tokens_per_week", "value": 30000000, "basis": "estimated"},
+      "action": "compact_at:150000",
+      "facts": {"long_chat_days": 4, "compactions": 1},
+      "rank": 1
+    },
+    {
+      "id": "opus_subagents",
+      "kind": "opus_subagents",
+      "template_id": "opus_subagents.v1",
+      "title": "Sub-agents on Sonnet",
+      "body": "Sub-agents used 46% of your tokens this week, all on Opus. On Sonnet they would save about 12M tokens a week.",
+      "params": {"share_pct": 46, "gain": 12000000},
+      "gain": {"unit": "tokens_per_week", "value": 12000000, "basis": "estimated"},
+      "action": "method_on:subagent_sonnet",
+      "facts": {"subagent_share_pct": 46},
+      "rank": 2
+    },
+    {
+      "id": "heavy_instructions",
+      "kind": "heavy_instructions",
+      "template_id": "heavy_instructions.v1",
+      "title": "Trim the fixed part of each request",
+      "body": "Each request starts with about 21000 tokens of instructions and tool definitions; that part is paid on every turn.",
+      "params": {"median_tokens": 21000, "gain": 4000000},
+      "gain": {"unit": "tokens_per_week", "value": 4000000, "basis": "estimated"},
+      "action": "something_new:later",
+      "facts": {"start_tokens_median": 21000},
+      "rank": 3
+    }
+  ]
+}

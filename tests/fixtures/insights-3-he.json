@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "lang": "he",
+  "as_of": "2026-12-08T06:00:00Z",
+  "window": {"from": "2026-12-01", "to": "2026-12-07", "days": 7},
+  "billing": "api",
+  "route": "routed",
+  "coverage": {"days_with_data": 7, "sessions": 23, "enough": true, "truncated": false},
+  "facts": {"long_chat_days": 4, "compactions": 1, "cold_resumes": 5, "cache_reread_share_pct": 14},
+  "recommendations": [
+    {
+      "id": "compact_earlier",
+      "kind": "compact_earlier",
+      "template_id": "compact_earlier.v1",
+      "title": "לדחוס בסביבות 150K טוקנים",
+      "body": "ב-4 מתוך 7 הימים האחרונים הייתה לך שיחה שעברה 200K טוקנים ודחסת פעם אחת.",
+      "params": {"days": 4, "window_days": 7, "compactions": 1, "gain": 18.5},
+      "gain": {"unit": "usd_per_week", "value": 18.5, "basis": "estimated"},
+      "action": "compact_at:150000",
+      "facts": {"long_chat_days": 4, "compactions": 1},
+      "rank": 1
+    },
+    {
+      "id": "cold_resume",
+      "kind": "cold_resume",
+      "template_id": "cold_resume.v1",
+      "title": "להמשיך בשיחה חדשה",
+      "body": "5 פעמים השבוע חזרת לשיחה גדולה אחרי שהמטמון שלה התקרר.",
+      "params": {"events": 5, "gain": 6.2},
+      "gain": {"unit": "usd_per_week", "value": 6.2, "basis": "estimated"},
+      "action": "method_on:handoff",
+      "facts": {"cold_resumes": 5},
+      "rank": 2
+    },
+    {
+      "id": "midtask_cache_rereads",
+      "kind": "midtask_cache_rereads",
+      "template_id": "midtask_cache_rereads.v1",
+      "title": "הפסקות באמצע משימה",
+      "body": "הפסקות של 5 עד 60 דקות קראו מחדש 14% מהקלט של השבוע.",
+      "params": {"share_pct": 14, "gain": 3.1},
+      "gain": {"unit": "usd_per_week", "value": 3.1, "basis": "estimated"},
+      "action": null,
+      "facts": {"cache_reread_share_pct": 14},
+      "rank": 3
+    }
+  ]
+}

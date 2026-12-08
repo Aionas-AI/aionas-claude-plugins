@@ -517,7 +517,9 @@ describe('Hebrew layout (0.8.1)', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'p-lang-he' })
     const sw = await ui.find({ key: 'p-lang' })
-    expect(sw?.props.flexDirection).toBe('row-reverse')
+    // laid out explicitly: a row that ends at the right edge (never row-reverse, 0.8.2)
+    expect(sw?.props.flexDirection).toBe('row')
+    expect(sw?.props.justifyContent).toBe('flex-end')
     for (const text of [HE.recs, HE.methods, HE.ask, HE.askNote]) expect((await ui.find({ type: 'Text', text }))?.props.dir).toBe('rtl')
     expect(fill('{n} tokens', { n: '150' }, true)).toBe('\u2068150\u2069 tokens')
     expect(fill('{n} tokens', { n: '150' })).toBe('150 tokens')
@@ -525,6 +527,29 @@ describe('Hebrew layout (0.8.1)', () => {
     await ui.input({ key: box?.key ?? 'p-ask-input', text: 'כמה חסכתי?' })
     const ans = await ui.find({ type: 'Text', text: 'Most go to long chats.' })
     expect(ans?.props.dir).toBe('rtl')
+    await ui.unmount()
+  })
+})
+
+describe('Hebrew panel is flush right on Desktop (0.8.2)', () => {
+  test('every Text carries dir=rtl, button rows end at the right edge, English is unchanged', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const enBefore = await ui.findAll({ type: 'Text' })
+    expect(enBefore.some(t => t.props.dir === 'rtl')).toBe(false)
+    const enRows = await ui.findAll({ type: 'Box' })
+    expect(enRows.some(b => b.props.flexDirection === 'row-reverse' || b.props.alignItems === 'flex-end')).toBe(false)
+    await ui.press({ key: 'p-lang-he' })
+    for (const tx of await ui.findAll({ type: 'Text' })) {
+      if (tx.text === '') continue
+      expect([tx.text, tx.props.dir]).toEqual([tx.text, 'rtl'])
+    }
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(boxes.some(b => b.props.flexDirection === 'row-reverse')).toBe(false)
+    const rows = boxes.filter(b => b.props.flexDirection === 'row' && b.key !== undefined && /p-(new-row|now-.*-row|rec-btns|note-open-row)/.test(String(b.key)))
+    for (const r of rows) expect(r.props.justifyContent).toBe('flex-end')
     await ui.unmount()
   })
 })

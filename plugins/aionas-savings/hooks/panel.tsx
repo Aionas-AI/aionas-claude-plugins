@@ -663,16 +663,24 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
   const isHe = c.lang === 'he'
   const t = isHe ? { dir: 'rtl' as const } : {}
   const fill = (tpl: string, vars: Record<string, string> = {}): string => fillText(tpl, vars, isHe)
-  const row = isHe ? ('row-reverse' as const) : ('row' as const)
+  // Rows are laid out explicitly, not mirrored with row-reverse (a graphical
+  // surface drew those flush left): a Hebrew row is a normal row that ends at
+  // the right edge, so the action button sits at the right and the text reads
+  // on to its left. Columns of plain text take alignItems flex-end (right
+  // edge); the Text dir=rtl does the rest where the engine orders letters.
+  const row = 'row' as const
+  const end = isHe ? { justifyContent: 'flex-end' as const } : {}
+  const colEnd = isHe ? { alignItems: 'flex-end' as const } : {}
+  const selfEnd = isHe ? { alignSelf: 'flex-end' as const } : {}
   const isNarrow = e.props.bodyColumns < NARROW_COLUMNS
   const f = ps.facts
 
   const langSwitch = (
-    <Box key="p-lang" flexDirection={row} justifyContent="flex-end" columnGap={1}>
+    <Box key="p-lang" flexDirection="row" justifyContent="flex-end" columnGap={1}>
       <Button key="p-lang-en" variant={isHe ? 'secondary' : 'primary'} onPress={() => void setLang($, 'en')}>
         {s.langEn}
       </Button>
-      <Text dimColor>|</Text>
+      <Text {...t} dimColor>|</Text>
       <Button key="p-lang-he" variant={isHe ? 'primary' : 'secondary'} onPress={() => void setLang($, 'he')}>
         {s.langHe}
       </Button>
@@ -724,7 +732,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
     }
   }
   const hero = (
-    <Box key="p-hero" flexDirection="column">
+    <Box key="p-hero" flexDirection="column" {...colEnd}>
       <Text {...t} weight="bold" size="title" color={observe ? undefined : 'success'}>
         {heroMain}
       </Text>
@@ -752,14 +760,14 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
       <Text {...t} weight="semibold">
         {`✦ ${fill(s.whatsNewTitle, { v: f.plugin ?? '' })}`}
       </Text>
-      <Box key="p-new-items" flexDirection="column">
+      <Box key="p-new-items" flexDirection="column" {...colEnd}>
         {(f.whatsNew.length > 0 ? f.whatsNew : [s.whatsNewGeneric]).map(it => (
           <Text {...t} dimColor>
             {`• ${it}`}
           </Text>
         ))}
       </Box>
-      <Box key="p-new-row" flexDirection={row} marginTop={1}>
+      <Box key="p-new-row" flexDirection={row} {...end} marginTop={1}>
         <Button key="p-new-ok" variant="primary" onPress={() => void whatsNewSeen($, f.plugin ?? '')}>
           {s.whatsNewOk}
         </Button>
@@ -776,7 +784,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
       <Text {...t} dimColor>
         {why}
       </Text>
-      <Box key={`${key}-row`} flexDirection={row}>
+      <Box key={`${key}-row`} flexDirection={row} {...end}>
         <Button key={`${key}-btn`} variant="primary" onPress={onPress}>
           {`${label} ›`}
         </Button>
@@ -839,7 +847,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
                     {`↓ ${g}`}
                   </Text>
                 )}
-                <Box key={`p-rec-btns-${cd.id}`} flexDirection={row} columnGap={2}>
+                <Box key={`p-rec-btns-${cd.id}`} flexDirection={row} {...end} columnGap={2}>
                   {m !== undefined && (
                     <Button key={`p-rec-on-${cd.id}`} variant="primary" onPress={() => void cardTurnOn($, cd, m)}>
                       {s.recTurnOn}
@@ -899,12 +907,12 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
       )
     }
     return (
-      <Box key={`p-m-${m.id}`} flexDirection={isNarrow ? 'column' : row} justifyContent="space-between" columnGap={1}>
-        <Box key={`p-m-l-${m.id}`} flexDirection="column" flexShrink={1}>
+      <Box key={`p-m-${m.id}`} flexDirection={isNarrow ? 'column' : row} justifyContent="space-between" columnGap={1} {...(isNarrow ? colEnd : {})}>
+        <Box key={`p-m-l-${m.id}`} flexDirection="column" flexShrink={1} {...(isHe && !isNarrow ? { flexGrow: 1 } : {})} {...colEnd}>
           <Text {...t}>
-            <Text color={isOff ? 'warning' : 'success'}>{isOff ? '○ ' : '● '}</Text>
-            <Text dimColor={isOff}>{name}</Text>
-            <Text dimColor>{` · ${label}${m.pending ? ` · ${s.pending}` : ''}`}</Text>
+            <Text {...t} color={isOff ? 'warning' : 'success'}>{isOff ? '○ ' : '● '}</Text>
+            <Text {...t} dimColor={isOff}>{name}</Text>
+            <Text {...t} dimColor>{` · ${label}${m.pending ? ` · ${s.pending}` : ''}`}</Text>
           </Text>
           <Text {...t} dimColor size="footnote">
             {m.id === 'effort_default' && !isOff ? `${what} ${s.allowWhy}` : what}
@@ -928,7 +936,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
     s.ask,
     <Box key="p-ask-body" flexDirection="column" rowGap={1}>
       {ps.turns.map((tn, i) => (
-        <Box key={`p-turn-${i}`} flexDirection="column">
+        <Box key={`p-turn-${i}`} flexDirection="column" {...colEnd}>
           <Text {...t} dimColor size="caption">
             {s.askYou}
           </Text>
@@ -955,7 +963,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
             </Text>
           )}
           {tn.meta !== undefined && (
-            <Box key={`p-meta-${i}`} flexDirection={row} columnGap={1} flexWrap="wrap">
+            <Box key={`p-meta-${i}`} flexDirection={row} {...end} columnGap={1} flexWrap="wrap">
               <Text {...t} dimColor size="caption">
                 {fill(s.askMeta, { model: 'Sonnet', s: (tn.meta.ms / 1000).toFixed(1), in: String(tn.meta.inTokens), out: String(tn.meta.outTokens) })}
               </Text>
@@ -971,9 +979,9 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
             </Box>
           )}
           {ps.sentOpen === i && tn.sent !== '' && (
-            <Box key={`p-sent-body-${i}`} flexDirection="column">
-              <Text dimColor size="caption">{`${s.sentSystem}: ${ASK_SYSTEM}`}</Text>
-              <Text dimColor size="caption">{`${s.sentPrompt}:\n${tn.sent}`}</Text>
+            <Box key={`p-sent-body-${i}`} flexDirection="column" {...colEnd}>
+              <Text {...t} dimColor size="caption">{`${s.sentSystem}: ${ASK_SYSTEM}`}</Text>
+              <Text {...t} dimColor size="caption">{`${s.sentPrompt}:\n${tn.sent}`}</Text>
             </Box>
           )}
         </Box>
@@ -1012,13 +1020,15 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
     f.me?.computer,
     route === 'gateway' ? s.routeGateway : s.routeSubscription,
     f.plugin !== undefined ? fill(s.pluginVersion, { v: f.plugin }) : undefined,
-  ].filter(x => x !== undefined && x !== '' && x !== '-')
+  ]
+    .filter(x => x !== undefined && x !== '' && x !== '-')
+    .map(x => (isHe && x !== undefined ? `\u2068${x}\u2069` : x))
   const synced = f.synced > 0 ? fill(s.policySynced, { time: hhmm(f.synced, f.tz) }) : s.policyNever
   const metaRows = metaList(f, s)
   const note = ps.note
   const noteBlock =
     !f.caps.supportNote ? undefined : note === 'sent' ? (
-      <Box key="p-note-done" flexDirection="column">
+      <Box key="p-note-done" flexDirection="column" {...colEnd}>
         <Text {...t} color="success">
           {s.noteSent}
         </Text>
@@ -1029,7 +1039,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
         )}
       </Box>
     ) : note === 'closed' ? (
-      <Box key="p-note-open-row" flexDirection={row}>
+      <Box key="p-note-open-row" flexDirection={row} {...end}>
         <Button key="p-note-open" onPress={() => void openNote($, f, e.surface)}>
           {s.noteBtn}
         </Button>
@@ -1065,7 +1075,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
             {s.noteUnavailable}
           </Text>
         )}
-        <Box key="p-note-row" flexDirection={row} columnGap={2} flexWrap="wrap">
+        <Box key="p-note-row" flexDirection={row} {...end} columnGap={2} flexWrap="wrap">
           <Button
             key="p-note-meta"
             onPress={() => {
@@ -1086,11 +1096,11 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
           </Button>
         </Box>
         {ps.metaOpen && (
-          <Box key="p-note-meta-list" flexDirection="column">
+          <Box key="p-note-meta-list" flexDirection="column" {...colEnd}>
             {metaRows.map(([label, value]) => (
-              <Text size="caption">
-                <Text dimColor>{`${label}: `}</Text>
-                <Text>{value}</Text>
+              <Text {...t} size="caption">
+                <Text {...t} dimColor>{`${label}: `}</Text>
+                <Text {...t}>{isHe && value !== '' ? `\u2068${value}\u2069` : value}</Text>
               </Text>
             ))}
           </Box>
@@ -1110,7 +1120,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
   )
 
   return (
-    <Box key="p-root" flexDirection="column" paddingX={1}>
+    <Box key="p-root" flexDirection="column" paddingX={1} {...selfEnd}>
       {langSwitch}
       {whatsNew}
       {hero}

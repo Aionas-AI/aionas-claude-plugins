@@ -32,7 +32,7 @@ test_facts_lines_on_a_wave_34_gateway() {
   local out; out=$(facts)
   t_eq 0 $?
   t_contains "$out" "clock	$T0	"
-  t_eq "plugin	0.8.1" "$(line "$out" plugin)"
+  t_eq "plugin	0.8.2" "$(line "$out" plugin)"
   t_eq "claude_code	-" "$(line "$out" claude_code)" "self-check not run: unknown"
   t_eq "me	Test Person	Test Org	member	-	test-mbp" "$(line "$out" me)"
   t_contains "$out" "method	handoff	on	1	1	0	0	0	0"
@@ -72,11 +72,11 @@ test_versions_from_the_self_check_and_the_update_marker() {
   local d; d=$(aionas_savings_dir)
   mkdir -p "$d/update"
   printf '2.1.330\n' >"$d/update/claude_version"
-  printf '0.8.2\n' >"$d/update/latest"
+  printf '0.8.3\n' >"$d/update/latest"
   local out; out=$(facts)
   t_eq "claude_code	2.1.330" "$(line "$out" claude_code)"
-  t_eq "update	0.8.2" "$(line "$out" update)"
-  printf '0.8.1\n' >"$d/update/latest"
+  t_eq "update	0.8.3" "$(line "$out" update)"
+  printf '0.8.2\n' >"$d/update/latest"
   t_eq "update	-" "$(line "$(facts)" update)" "the installed version is no update"
   printf 'rm -rf /\n' >"$d/update/latest"
   t_eq "update	-" "$(line "$(facts)" update)" "not a version: nothing"
@@ -128,7 +128,7 @@ test_whats_new_items_from_the_changelog_lib_when_present() {
   cp -p "$T_PLUGIN"/lib/* "$lib/"
   cat >"$lib/changelog.sh" <<'EOF'
 aionas_changelog_items() {
-  [ "$1" = 0.8.1 ] || return 1
+  [ "$1" = 0.8.2 ] || return 1
   printf '%s\n' 'A new look for the band.' '	tab and control' ''
 }
 EOF

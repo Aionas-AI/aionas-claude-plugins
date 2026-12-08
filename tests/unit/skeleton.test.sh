@@ -78,6 +78,15 @@ test_hook_commands_point_at_executable_scripts() {
 # unused-services notice, which must print the one-line systemMessage before
 # the first prompt. That one reads a local file only, so it stays sync with a
 # 5 s timeout and must not touch the network.
+# plan-report runs the seat scan (a cold PowerShell can take 10+ s): 30 s, so
+# the hook is not killed before the seat is written (0.8.2).
+test_plan_report_has_time_for_the_seat_scan() {
+  local ev m cmd a r to
+  while IFS=$'\037' read -r ev m cmd a r to; do
+    case "$cmd" in *plan-report.sh*) t_eq 30 "$to" "plan-report timeout" ;; esac
+  done < <(entries)
+}
+
 test_session_start_never_blocks() {
   local ev m cmd a r to sync=""
   while IFS=$'\037' read -r ev m cmd a r to; do

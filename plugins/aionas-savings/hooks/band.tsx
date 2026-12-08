@@ -157,6 +157,18 @@ export const SEAT_LABELS: Record<string, string> = {
   enterprise: 'Enterprise',
 }
 
+// The same, for the narrow band (one id per plan id, kept in step by
+// tests/unit/plan-report.test.sh against lib/claude-account.sh's _pr_plan).
+export const SEAT_SHORT: Record<string, string> = {
+  pro: 'Pro',
+  max: 'Max',
+  max_5x: 'Max 5x',
+  max_20x: 'Max 20x',
+  team_standard: 'Team',
+  team_premium: 'Team+',
+  enterprise: 'Ent.',
+}
+
 // Below these the band never offers Compact, the panel never offers the
 // handoff doc (AIO-1150).
 export const COMPACT_MIN = 150_000
@@ -618,8 +630,10 @@ export function drawBand($: EngineInterface, e: RenderInput<'AbovePrompt', 'term
           open,
         ),
       )
-    if (f.seat !== undefined && tier !== 'narrow')
-      known.push(hoverPart('aionas-seat', <Text dimColor>{SEAT_LABELS[f.seat] ?? ''}</Text>, STRINGS.seatTip, open))
+    // The seat shows in every tier (Claude Desktop is narrow); the narrow one
+    // says it short ("Team std", "Team prem") so the line stays tidy.
+    if (f.seat !== undefined)
+      known.push(hoverPart('aionas-seat', <Text dimColor>{(tier === 'narrow' ? SEAT_SHORT[f.seat] : SEAT_LABELS[f.seat]) ?? ''}</Text>, STRINGS.seatTip, open))
     if (known.length === 0) known.push(hoverPart('aionas-off-org', <Text dimColor>{STRINGS.offByOrg[tier]}</Text>, STRINGS.offByOrgTip, open))
     parts.push(...known)
   } else if (f.savings !== undefined) {

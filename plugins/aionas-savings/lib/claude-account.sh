@@ -148,13 +148,20 @@ aionas_claude_seat_scan() {
 # of the Claude login file (the plan report's rule); nothing kept (and an
 # older record removed) when neither knows (F10). Local only, nothing is sent.
 aionas_claude_seat_record() {
-  _sr_p=$(aionas_claude_seat_scan)
-  [ -n "$_sr_p" ] || _sr_p=$(aionas_claude_plan_local)
   _sr_f="$(aionas_savings_dir)/seat.last"
+  # The login-file reading goes down first and quickly, so a hook that is cut
+  # short during the slower collector scan (a cold PowerShell on Windows) never
+  # loses it; the scan, when it finds a plan, then replaces it.
+  _sr_p=$(aionas_claude_plan_local)
   if [ -n "$_sr_p" ]; then
     aionas_mkdir "$(aionas_savings_dir)" && printf '%s|%s\n' "$_sr_p" "$(aionas_now)" | aionas_write_atomic "$_sr_f" 2>/dev/null
-  else
+  fi
+  _sr_s=$(aionas_claude_seat_scan)
+  if [ -n "$_sr_s" ]; then
+    aionas_mkdir "$(aionas_savings_dir)" && printf '%s|%s\n' "$_sr_s" "$(aionas_now)" | aionas_write_atomic "$_sr_f" 2>/dev/null
+  elif [ -z "$_sr_p" ]; then
     rm -f "$_sr_f" 2>/dev/null
+    aionas_local_count seat_scan_none
   fi
   return 0
 }

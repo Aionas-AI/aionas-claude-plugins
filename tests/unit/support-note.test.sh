@@ -56,7 +56,7 @@ test_posts_note_and_exactly_the_listed_metadata() {
   t_eq "metadata note " "$(keys "{\"x\":$b}" x)" "two top-level keys"
   t_eq "The band shows nothing since this morning." "$(get "$b" note)"
   t_eq "band_state chat_tokens claude_code_version methods pending_update plan_route plugin_version policy_synced_at saving_tokens sent_at surface " "$(keys "$b" metadata)"
-  t_eq 0.8.1 "$(get "$b" metadata.plugin_version)"
+  t_eq 0.8.2 "$(get "$b" metadata.plugin_version)"
   t_eq desktop "$(get "$b" metadata.surface)"
   t_eq claude_subscription "$(get "$b" metadata.plan_route)"
   t_eq observe_only "$(get "$b" metadata.band_state)"
@@ -97,7 +97,7 @@ test_known_versions_saving_and_pending_update() {
   local d; d=$(aionas_savings_dir)
   mkdir -p "$d/update"
   printf '2.1.330\n' >"$d/update/claude_version"
-  printf '0.8.2\n' >"$d/update/latest"
+  printf '0.8.3\n' >"$d/update/latest"
   local p; p=$(mktemp "$T_ROOT/pol.XXXXXX")
   sed 's/"me":/"savings": {"money_kind": "api_value", "today_usd": 1.5, "since_on_usd": 40, "today_tokens": 1400000, "since_on_tokens": 1894400000, "since_on_date": "2026-10-21", "counted_days": 13, "as_of": "2026-12-08T09:00:00Z"}, "me":/' "$FIX/policy-w34.json" >"$p"
   policy "$p"
@@ -105,7 +105,7 @@ test_known_versions_saving_and_pending_update() {
   send "note" >/dev/null
   local b; b=$(t_call 1 body)
   t_eq 2.1.330 "$(get "$b" metadata.claude_code_version)"
-  t_eq 0.8.2 "$(get "$b" metadata.pending_update)"
+  t_eq 0.8.3 "$(get "$b" metadata.pending_update)"
   t_eq 1894400000 "$(get "$b" metadata.saving_tokens)"
 }
 

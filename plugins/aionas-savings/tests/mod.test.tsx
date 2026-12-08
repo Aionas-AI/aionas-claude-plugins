@@ -480,7 +480,7 @@ describe('band: observe only (W34-6)', () => {
     const want: Record<number, string> = {
       100: 'aionas 42M tokens today 5-hour 34% Team premium ›',
       60: 'aionas 42M tokens today 5h 34% Team premium ›',
-      40: 'aionas 42M today 5h 34% ›',
+      40: 'aionas 42M today 5h 34% Team+ ›',
     }
     for (const surface of SURFACES) {
       for (const cols of [100, 60, 40]) {

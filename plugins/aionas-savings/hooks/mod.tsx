@@ -67,7 +67,7 @@ import type { Action, ActionResult, Facts, LimitFact, Notes, UpdateView, WhatsNe
 import { STRINGS, parseNotes } from './band.tsx'
 import { registerPanel } from './panel.tsx'
 import { PANE_ID, shareBash, sharedState } from './shared.ts'
-import { registerUsage } from './usage.tsx'
+import { registerUsage, usageAtStart } from './usage.tsx'
 
 type Grant = 'high' | 'xhigh' | 'max' | 'free'
 type Level = 'xhigh' | 'max'
@@ -770,6 +770,10 @@ export const register: Register = on => {
     await st.resolving
     shareBash(st.bash, st.isBashMissing)
     if (st.isBashMissing) $.ui.toast(`${NO_GIT_BASH}.`)
+    // The plan's rate-limit windows, read at start (Desktop included).
+    try {
+      usageAtStart($, e)
+    } catch {}
     st.baseExtra = await $.env.get('CLAUDE_CODE_EXTRA_BODY')
     st.baseUrl = await $.env.get('ANTHROPIC_BASE_URL')
     await subagentBase($)

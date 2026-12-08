@@ -25,6 +25,8 @@
 import type { EngineInterface, On } from 'claude-code'
 import { runScript, scriptPath, sharedState } from './shared.ts'
 
+type StartLike = { surface?: string | null; isInteractive?: boolean }
+
 export type Kind = 'seven_day' | 'five_hour'
 export type Win = { pct: number; resetsAt: number }
 export type Limits = { seven?: Win; five?: Win }
@@ -136,16 +138,63 @@ async function clockMs($: EngineInterface): Promise<number> {
   return Date.now()
 }
 
-function share(nowMs: number): void {
+// Hands the figures to the band and asks for a redraw when one moved, so the
+// 5-hour figure appears the moment it is read (not at the band's next draw).
+function share($: EngineInterface, nowMs: number): void {
   const at = Math.floor(nowMs / 1000)
   const s = sharedState()
-  if (u.five !== undefined) s.usage.fiveHour = { pct: u.five.pct, resetsAt: u.five.resetsAt, at }
-  if (u.seven !== undefined) s.usage.sevenDay = { pct: u.seven.pct, resetsAt: u.seven.resetsAt, at }
+  let isMoved = false
+  if (u.five !== undefined) {
+    const o = s.usage.fiveHour
+    isMoved = isMoved || o === undefined || o.pct !== u.five.pct || o.resetsAt !== u.five.resetsAt
+    s.usage.fiveHour = { pct: u.five.pct, resetsAt: u.five.resetsAt, at }
+  }
+  if (u.seven !== undefined) {
+    const o = s.usage.sevenDay
+    isMoved = isMoved || o === undefined || o.pct !== u.seven.pct || o.resetsAt !== u.seven.resetsAt
+    s.usage.sevenDay = { pct: u.seven.pct, resetsAt: u.seven.resetsAt, at }
+  }
+  if (!isMoved) return
+  try {
+    $.ui.invalidate('ui.render')
+  } catch {}
+}
+
+// A failure counted on this computer only (savings/local-counts.tsv, never
+// sent). With no bash there is no script to count with: the count waits here
+// and goes down with the next run that has one.
+const waiting: Record<string, number> = {}
+
+async function count($: EngineInterface, name: string): Promise<void> {
+  waiting[name] = (waiting[name] ?? 0) + 1
+  await flushCounts($)
+}
+
+async function flushCounts($: EngineInterface): Promise<void> {
+  for (const name of Object.keys(waiting)) {
+    const n = waiting[name] ?? 0
+    if (n < 1) continue
+    if (name === 'usage_post_no_bash') {
+      // Only a later run that has bash can write it.
+      if (sharedState().bash === undefined || sharedState().bash === '' || sharedState().isBashMissing) continue
+    }
+    const r = await runScript($, [scriptPath($.plugin.root, 'commands/aionas-local-count.sh'), name, String(n)])
+    if (r.code === 0) waiting[name] = 0
+  }
 }
 
 async function send($: EngineInterface, kind: Kind, w: Win): Promise<string> {
   const r = await runScript($, [scriptPath($.plugin.root, 'commands/aionas-usage-post.sh'), kind, String(w.pct), String(w.resetsAt)])
-  if (r.code !== 0) return 'failed'
+  if (r.code === 127) {
+    // no bash yet (or none), or the script could not run
+    await count($, 'usage_post_no_bash')
+    return 'failed'
+  }
+  if (r.code !== 0) {
+    await count($, 'usage_post_failed')
+    return 'failed'
+  }
+  void flushCounts($).catch(() => undefined)
   return r.out.split(/\s+/)[0] ?? ''
 }
 
@@ -214,7 +263,7 @@ async function take($: EngineInterface, raw: unknown): Promise<void> {
   if (got.seven === undefined && got.five === undefined) return
   if (got.seven !== undefined) u.seven = got.seven
   if (got.five !== undefined) u.five = got.five
-  share(await clockMs($))
+  share($, await clockMs($))
   await pump($)
 }
 
@@ -225,18 +274,30 @@ async function atStart($: EngineInterface): Promise<void> {
   } catch {}
 }
 
+// Called by mod.tsx's own session.start hook (the engine allows a plugin one
+// unmatched hook per event, and that one is mod.tsx's), after bash is
+// resolved. The start-time read used to sit behind { isInteractive: true },
+// which no Claude Desktop session satisfies, so Desktop only ever got a figure
+// at the first session.measure. Now every start reads it; a headless child
+// (no surface and nobody at the prompt) is skipped unless a surface attaches
+// within 5 seconds (Desktop attaches just after the start).
+export function usageAtStart($: EngineInterface, e: StartLike): void {
+  try {
+    if (e.surface !== null && e.surface !== undefined) return void atStart($)
+    if (e.isInteractive === true) return void atStart($)
+    $.clock.after(5000, () => {
+      void $.session
+        .surfaces()
+        .then(list => (list.length > 0 ? atStart($) : undefined))
+        .catch(() => undefined)
+    })
+  } catch {}
+}
+
 export function registerUsage(on: On): void {
-  // mod.tsx already holds the one unmatched session.start and session.measure
-  // hook the engine allows a plugin, so these two carry a matcher: an
-  // interactive start (a headless child session has no band and no plan
-  // figure to post) and a measurement in which the rate-limit windows moved.
-  // After the 0.7.0 start handlers have run (they resolve bash, which the
-  // script needs); the session never waits for the post.
-  on('session.start', { isInteractive: true }, async ($, e, next) => {
-    const out = await next(e)
-    void atStart($)
-    return out
-  })
+  // mod.tsx holds the one unmatched session.start hook the engine allows a
+  // plugin, so the start-time read is usageAtStart above, called from it. The
+  // measurement hook carries a matcher: the rate-limit windows moved.
   on('session.measure', { changed: ['rateLimits'] }, async ($, e, next) => {
     void take($, (e as { rateLimits?: unknown }).rateLimits).catch(() => undefined)
     return next(e)

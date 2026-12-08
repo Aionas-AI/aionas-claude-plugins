@@ -13,7 +13,7 @@ const RESET7 = '2026-10-23T10:00:00Z'
 const EPOCH5 = Date.parse(RESET5) / 1000
 const EPOCH7 = Date.parse(RESET7) / 1000
 
-type World = { posts: string[][]; reply: string; code: number; clock: ReturnType<typeof mock.clock>; limits: unknown[]; allArgv: string[][] }
+type World = { posts: string[][]; reply: string; code: number; clock: ReturnType<typeof mock.clock>; limits: unknown[]; surfaces: string[]; allArgv: string[][] }
 
 function world(on: On): World {
   const w: World = {
@@ -23,11 +23,12 @@ function world(on: On): World {
     code: 0,
     clock: mock.clock(on, { now: T0 * 1000 }),
     limits: [],
+    surfaces: ['terminal'],
   }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'sess-usage-1' }))
   on('session.cwd', () => ({ value: '/work/repo' }))
-  on('session.surfaces', () => ({ value: ['terminal'] }) as never)
+  on('session.surfaces', () => ({ value: w.surfaces }) as never)
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('env.get', () => ({ value: undefined }))
   on('env.set', () => ({ value: undefined }))
@@ -184,5 +185,59 @@ describe('usage windows: what the mod sends', () => {
     await measure($, w, lim(12, 41))
     for (const p of w.posts) expect(p).toHaveLength(3)
     for (const a of w.allArgv.filter(a => a.some(x => x.endsWith('aionas-usage-post.sh')))) expect(a.slice(-3).join(' ')).not.toMatch(/uuid|@|[A-Za-z]{4,}\//i)
+  })
+})
+
+describe('usage windows: Claude Desktop (0.8.2)', () => {
+  test('a Desktop start (no surface yet, not interactive) still reads the figures once a surface attaches', async ($, on) => {
+    const w = world(on)
+    w.limits = lim(20, 55)
+    await $.session.start({ cwd: '/work/repo', surface: null, isInteractive: false })
+    await w.clock.advance(6000)
+    await w.clock.settle()
+    expect(w.posts.map(p => p[0]).sort()).toEqual(['five_hour', 'seven_day'])
+  })
+
+  test('a headless child (no surface, nobody at the prompt, none attaches) reads nothing', async ($, on) => {
+    const w = world(on)
+    w.surfaces = []
+    w.limits = lim(20, 55)
+    await $.session.start({ cwd: '/work/repo', surface: null, isInteractive: false })
+    await w.clock.advance(6000)
+    await w.clock.settle()
+    expect(w.posts).toEqual([])
+  })
+
+  test('a new reading asks for a redraw so the band shows the 5-hour figure', async ($, on) => {
+    const w = world(on)
+    let renders = 0
+    on('ui.invalidate', () => {
+      renders++
+      return { value: undefined } as never
+    })
+    await start($)
+    const before = renders
+    await measure($, w, lim(12, 41))
+    expect(renders).toBeGreaterThan(before)
+    const again = renders
+    await measure($, w, lim(12, 41))
+    expect(renders).toBe(again)
+  })
+
+  test('only a weekly figure from the engine leaves the 5-hour figure out (never invented)', async ($, on) => {
+    const w = world(on)
+    await start($)
+    await measure($, w, lim(undefined, 41))
+    expect(w.posts).toEqual([['seven_day', '41', String(EPOCH7)]])
+  })
+
+  test('a failed post is counted on this computer only, by name', async ($, on) => {
+    const w = world(on)
+    w.code = 1
+    w.reply = ''
+    await start($)
+    await measure($, w, lim(undefined, 41))
+    const counted = w.allArgv.filter(a => a.some(x => x.endsWith('aionas-local-count.sh')))
+    expect(counted.map(a => a.slice(-2)[0])).toContain('usage_post_failed')
   })
 })

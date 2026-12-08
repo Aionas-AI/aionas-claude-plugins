@@ -2,8 +2,8 @@
 # lib/update.sh, hooks/update-check.sh and commands/aionas-update.sh: the
 # band's update marker and the Update button (wave 34, lane P1a; AIO-1146).
 # A fake Claude Code binary stands in for the running one (found by F's
-# self-check) and a fake marketplace copy for the public one: N = 0.8.1
-# installed and running, N+1 = 0.8.2 (tests/fixtures/marketplace-N1).
+# self-check) and a fake marketplace copy for the public one: N = 0.8.2
+# installed and running, N+1 = 0.8.3 (tests/fixtures/marketplace-N1).
 . "$(dirname "$0")/../lib/harness.sh"
 N1="$T_REPO/tests/fixtures/marketplace-N1"
 HOOK="$T_PLUGIN/hooks/update-check.sh"
@@ -24,12 +24,12 @@ setup() {
   t_enroll
   export AIONAS_NOW=$T0
   mkdir -p "$(MKT)/.claude-plugin" "$(MKT)/plugins/aionas-savings"
-  printf '{"name":"aionas","plugins":[{"name":"aionas-savings","source":"./plugins/aionas-savings","version":"0.8.1"}]}\n' >"$(MKT)/.claude-plugin/marketplace.json"
-  printf '{"version":2,"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.8.1"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
-  ROOT="$HOME/.claude/plugins/cache/aionas/aionas-savings/0.8.1"
+  printf '{"name":"aionas","plugins":[{"name":"aionas-savings","source":"./plugins/aionas-savings","version":"0.8.2"}]}\n' >"$(MKT)/.claude-plugin/marketplace.json"
+  printf '{"version":2,"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.8.2"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
+  ROOT="$HOME/.claude/plugins/cache/aionas/aionas-savings/0.8.2"
   mkdir -p "$ROOT/.claude-plugin"
-  printf '{"name":"aionas-savings","version":"0.8.1"}\n' >"$ROOT/.claude-plugin/plugin.json"
-  sed "s/^## 0\.8\.0 /## 0.8.1 /" "$T_REPO/tests/fixtures/changelog-w34.md" >"$ROOT/CHANGELOG.md"
+  printf '{"name":"aionas-savings","version":"0.8.2"}\n' >"$ROOT/.claude-plugin/plugin.json"
+  sed "s/^## 0\.8\.0 /## 0.8.2 /" "$T_REPO/tests/fixtures/changelog-w34.md" >"$ROOT/CHANGELOG.md"
   export AIONAS_PLUGIN_ROOT="$ROOT"
   # The fake binary: records its arguments and environment next to itself;
   # "marketplace update" copies N+1 in when $FAKE_DIR/publish exists, "plugin
@@ -75,15 +75,15 @@ test_n_only_published_shows_no_marker() {
   setup
   aionas_update_check
   t_eq "plugin marketplace update aionas" "$(calls)"
-  t_eq "$(printf 'update\t0.8.1\tnone\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.2\tnone\t1')" "$(aionas_update_state)"
 }
 
 test_n_plus_1_published_shows_the_marker_with_its_version_within_one_session_start() {
   setup
   publish
   bash "$HOOK" </dev/null
-  t_eq "$(printf 'update\t0.8.2\tavailable\t1')" "$(aionas_update_state)"
-  t_eq 0.8.1 "$(installed)" "nothing updates on its own"
+  t_eq "$(printf 'update\t0.8.3\tavailable\t1')" "$(aionas_update_state)"
+  t_eq 0.8.2 "$(installed)" "nothing updates on its own"
   t_eq ok "$(cat "$(U)/release.code")"
 }
 
@@ -123,8 +123,8 @@ test_unreachable_marketplace_keeps_n_and_no_marker() {
   printf 'unreachable\n' >"$FAKE_DIR/mode"
   aionas_update_check
   t_eq failed "$(cat "$(U)/release.code")"
-  t_eq "$(printf 'update\t0.8.1\tnone\t1')" "$(aionas_update_state)"
-  t_eq 0.8.1 "$(installed)"
+  t_eq "$(printf 'update\t0.8.2\tnone\t1')" "$(aionas_update_state)"
+  t_eq 0.8.2 "$(installed)"
 }
 
 test_no_binary_means_no_request_and_a_retry_next_session() {
@@ -134,7 +134,7 @@ test_no_binary_means_no_request_and_a_retry_next_session() {
   t_eq "" "$(calls)"
   t_eq no_binary "$(cat "$(U)/release.code")"
   t_ok test ! -e "$(U)/release.day"
-  t_eq "$(printf 'update\t0.8.1\tnone\t0')" "$(aionas_update_state)" "no button"
+  t_eq "$(printf 'update\t0.8.2\tnone\t0')" "$(aionas_update_state)" "no button"
 }
 
 test_three_session_starts_without_a_press_leave_n_installed() {
@@ -145,9 +145,9 @@ test_three_session_starts_without_a_press_leave_n_installed() {
     export AIONAS_NOW=$((T0 + i * 86400))
     bash "$HOOK" </dev/null
   done
-  t_eq 0.8.1 "$(installed)"
+  t_eq 0.8.2 "$(installed)"
   t_lacks "$(calls)" "plugin update"
-  t_eq "$(printf 'update\t0.8.2\tavailable\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.3\tavailable\t1')" "$(aionas_update_state)"
 }
 
 test_the_button_updates_one_command_at_a_time_and_says_a_restart_applies_it() {
@@ -157,11 +157,11 @@ test_the_button_updates_one_command_at_a_time_and_says_a_restart_applies_it() {
   : >"$FAKE_DIR/calls"
   local out; out=$(bash "$CMD")
   t_eq 0 $?
-  t_eq "Aionas savings 0.8.2 is installed. Restart Claude to use it." "$out"
+  t_eq "Aionas savings 0.8.3 is installed. Restart Claude to use it." "$out"
   t_eq "$(printf 'plugin marketplace update aionas\nplugin update aionas-savings@aionas')" "$(calls)"
-  t_eq 0.8.2 "$(installed)"
-  t_eq "$(printf 'update\t0.8.2\tinstalled\t1')" "$(aionas_update_state)"
-  t_contains "$(cat "$(U)/button.last")" "${TAB}ok${TAB}0.8.2${TAB}ok"
+  t_eq 0.8.3 "$(installed)"
+  t_eq "$(printf 'update\t0.8.3\tinstalled\t1')" "$(aionas_update_state)"
+  t_contains "$(cat "$(U)/button.last")" "${TAB}ok${TAB}0.8.3${TAB}ok"
 }
 
 test_a_failed_update_keeps_n_says_so_and_the_button_comes_back() {
@@ -172,14 +172,14 @@ test_a_failed_update_keeps_n_says_so_and_the_button_comes_back() {
   local out; out=$(bash "$CMD")
   t_eq 1 $?
   t_eq "The update did not finish. This version keeps working, and you can try again." "$out"
-  t_eq 0.8.1 "$(installed)"
-  t_eq "$(printf 'update\t0.8.2\tfailed\t1')" "$(aionas_update_state)"
+  t_eq 0.8.2 "$(installed)"
+  t_eq "$(printf 'update\t0.8.3\tfailed\t1')" "$(aionas_update_state)"
   printf 'update_fails\n' >"$FAKE_DIR/mode"
   t_rc 1 bash "$CMD" >/dev/null
-  t_eq 0.8.1 "$(installed)"
+  t_eq 0.8.2 "$(installed)"
   # A day later the plain marker again.
   export AIONAS_NOW=$((T0 + 86400 + 1))
-  t_eq "$(printf 'update\t0.8.2\tavailable\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.3\tavailable\t1')" "$(aionas_update_state)"
 }
 
 test_the_button_stops_at_its_time_cap() {
@@ -240,7 +240,7 @@ test_the_marketplace_copy_is_found_where_claude_code_keeps_it() {
   cp "$N1/.claude-plugin/marketplace.json" "$alt/.claude-plugin/marketplace.json"
   printf '{"aionas":{"source":{"source":"github","repo":"x/y"},"installLocation":"%s","autoUpdate":true}}\n' "$alt" >"$HOME/.claude/plugins/known_marketplaces.json"
   t_eq "$alt" "$(aionas_update_market_dir)"
-  t_eq 0.8.2 "$(aionas_update_latest)"
+  t_eq 0.8.3 "$(aionas_update_latest)"
   printf '{"aionas":{"installLocation":"relative/path"}}\n' >"$HOME/.claude/plugins/known_marketplaces.json"
   t_eq "$(MKT)" "$(aionas_update_market_dir)"
 }
@@ -249,7 +249,7 @@ test_installed_prefers_the_user_scope_and_bad_versions_are_none() {
   setup
   printf '{"plugins":{"aionas-savings@aionas":[{"scope":"project","version":"0.6.0"},{"scope":"user","version":"0.7.0"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
   t_eq 0.7.0 "$(installed)"
-  printf '{"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.8.1; rm"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
+  printf '{"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.8.2; rm"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
   t_rc 1 aionas_update_installed
   printf '{"plugins":[{"name":"aionas-savings","version":"../x"}]}\n' >"$(MKT)/.claude-plugin/marketplace.json"
   t_rc 1 aionas_update_latest
@@ -258,10 +258,10 @@ test_installed_prefers_the_user_scope_and_bad_versions_are_none() {
 
 test_versions_compare_by_number() {
   . "$T_PLUGIN/lib/update.sh"
-  t_ok aionas_ver_lt 0.7.0 0.8.1
-  t_ok aionas_ver_lt 0.8.9 0.8.20
+  t_ok aionas_ver_lt 0.7.0 0.8.2
+  t_ok aionas_ver_lt 0.8.9 0.8.30
   t_ok aionas_ver_lt 0.9.9 1.0.0
-  t_not aionas_ver_lt 0.8.1 0.8.1
+  t_not aionas_ver_lt 0.8.2 0.8.2
   t_not aionas_ver_lt 0.10.0 0.9.0
 }
 
@@ -277,11 +277,11 @@ test_previous_version_from_the_plugin_cache_or_none() {
 
 test_notes_of_the_running_and_the_newer_version() {
   setup
-  t_eq "$(printf 'version\t0.8.1\nitem\tA calmer band with a side panel\nitem\tUpdates wait for you\nitem\tA plain bullet without a bold lead\nhe\tפס רגוע עם פאנל צדדי')" "$(bash "$CMD" --notes running)"
-  t_eq "$(printf 'version\t0.8.1')" "$(bash "$CMD" --notes latest)" "no notes in the copy: the version only"
+  t_eq "$(printf 'version\t0.8.2\nitem\tA calmer band with a side panel\nitem\tUpdates wait for you\nitem\tA plain bullet without a bold lead\nhe\tפס רגוע עם פאנל צדדי')" "$(bash "$CMD" --notes running)"
+  t_eq "$(printf 'version\t0.8.2')" "$(bash "$CMD" --notes latest)" "no notes in the copy: the version only"
   publish
   aionas_update_check
-  t_eq "$(printf 'version\t0.8.2\nitem\tThe saved figure reads 1.9B, not 1894.4M\nitem\tUpdates wait for you')" "$(bash "$CMD" --notes latest)"
+  t_eq "$(printf 'version\t0.8.3\nitem\tThe saved figure reads 1.9B, not 1894.4M\nitem\tUpdates wait for you')" "$(bash "$CMD" --notes latest)"
   t_rc 2 bash "$CMD" --bogus
 }
 

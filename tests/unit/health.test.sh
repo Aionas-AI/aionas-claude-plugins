@@ -41,7 +41,7 @@ test_sends_the_g3_body_to_the_health_route() {
   local b; b=$(sent_body)
   t_eq 1 "$(body_get "$b" schema)"
   t_eq 2026-12-08T10:00:00Z "$(body_get "$b" reported_at)"
-  t_eq 0.8.1 "$(body_get "$b" plugin_version)" "read from plugin.json"
+  t_eq 0.8.2 "$(body_get "$b" plugin_version)" "read from plugin.json"
   t_eq z "$(body_type "$b" claude_code_version)" "unknown until the self-check ran"
   local c
   for c in collector tap scanner helpers; do
@@ -151,19 +151,19 @@ test_update_block_reads_selfcheck_autoupdate_and_ref_never_values() {
   cat >"$HOME/.claude/settings.json" <<'EOF'
 {"env": {"ANTHROPIC_BASE_URL": "https://secret-gw.example.test", "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer sk-test-123"},
  "apiKeyHelper": "/Users/someone/.aionas/agent/api-key-helper.sh",
- "extraKnownMarketplaces": {"aionas": {"source": {"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.1"}, "autoUpdate": true}}}
+ "extraKnownMarketplaces": {"aionas": {"source": {"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.2"}, "autoUpdate": true}}}
 EOF
   CLAUDE_CODE_VERSION=9.9.9 aionas_health_report
   local b; b=$(sent_body)
   t_eq ok "$(body_get "$b" update.button)"
   t_eq z "$(body_type "$b" update.button_code)"
   t_eq true "$(body_get "$b" update.auto_update)"
-  t_eq aionas-savings-v0.8.1 "$(body_get "$b" update.marketplace_ref)"
+  t_eq aionas-savings-v0.8.2 "$(body_get "$b" update.marketplace_ref)"
   t_eq 2.1.330 "$(body_get "$b" claude_code_version)" "from the self-check, not the environment"
   t_lacks "$b" secret-gw; t_lacks "$b" sk-test; t_lacks "$b" /Users; t_lacks "$b" someone
   t_lacks "$b" "$HOME"
   # a ref that is not a plain name is not copied
-  sed 's|"ref": "aionas-savings-v0.8.1"|"ref": "feature/x y"|' "$HOME/.claude/settings.json" >"$HOME/s2" && mv "$HOME/s2" "$HOME/.claude/settings.json"
+  sed 's|"ref": "aionas-savings-v0.8.2"|"ref": "feature/x y"|' "$HOME/.claude/settings.json" >"$HOME/s2" && mv "$HOME/s2" "$HOME/.claude/settings.json"
   AIONAS_NOW=$((T0 + 86400)) aionas_health_report
   t_eq unlisted_ref "$(body_get "$(sent_body)" update.marketplace_ref)"
 }

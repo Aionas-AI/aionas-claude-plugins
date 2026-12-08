@@ -2,6 +2,11 @@
 
 Each release is the git tag `aionas-savings-vX.Y.Z`. With auto-update on, Claude Code picks a release up from the marketplace; it applies from the next session.
 
+## 0.8.2 (2026-12-08)
+
+- **On Claude Desktop the band now shows the 5-hour figure and your seat.** The 5-hour reading is taken when the session starts (Desktop sessions were skipped before) and the band redraws as soon as it arrives. The seat reading no longer gets cut short on a slow Windows start: the plugin keeps what the Claude sign-in says first and only then runs the longer scan, and the band shows the seat in the narrow Desktop layout too. When a failed post or a missing seat happens, the plugin counts it on the computer only (never sent) so support can see it.
+- **The Hebrew panel is flush right on Desktop**: every line reads right to left, buttons sit at the right edge with the text to their left, and numbers and English names stay readable inside Hebrew lines. The English panel is unchanged. Nothing new leaves the computer.
+
 ## 0.8.1 (2026-12-08)
 
 - **On Claude Desktop the band now shows your 5-hour window and your Claude seat.** Desktop has no status line, so the 5-hour figure now comes from the usage Claude Code itself reports, kept on the computer even when the gateway is older. The seat comes from the same plan scan the Aionas install already runs, now also started by the plugin, so a Desktop-only computer gets it; with no scan the plugin reads the Claude sign-in on the computer. When a figure is not known the band leaves it out. Nothing new leaves the computer.

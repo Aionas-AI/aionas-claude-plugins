@@ -22,6 +22,9 @@ cat >/dev/null 2>&1
 . "$AIONAS_LIB/claude-account.sh" 2>/dev/null || exit 0
 
 aionas_enroll_has_alias || exit 0
+# The seat the band shows: kept locally on every session start, whether or not
+# a report goes out below (nothing is sent by this).
+aionas_claude_seat_record
 cj="${CLAUDE_CONFIG_DIR:-$(aionas_home)}/.claude.json"
 [ -f "$cj" ] || exit 0
 
@@ -38,25 +41,10 @@ fields=$(printf '%s\n' "$flat" | awk -F '\t' '
 IFS="$(printf '\037')" read -r bt ot otier utier acct org <<EOF
 $fields
 EOF
-# The member's own tier, else the organization's. Claude Code's rateLimitTier
-# is the member's own; a Team organization's own tier is default_raven.
-tier=$otier
-[ -n "$utier" ] && tier=$utier
-
-case "$bt" in api | none) exit 0 ;; esac
-# The same rules as the plan collector (aionas-plan-usage.sh, AIO-886). Team
-# premium is Claude Code's own rule (isTeamPremiumSubscriber): a Team account
-# whose own tier is Max 5x; seatTier is not used. Ultra (the renamed Max 20x)
-# keeps the plan id max_20x.
-case "$ot" in
-  claude_max)
-    case "$tier" in *ultra* | *20x*) plan=max_20x ;; *5x*) plan=max_5x ;; *) plan=max ;; esac ;;
-  claude_pro) plan=pro ;;
-  claude_team)
-    if [ "$tier" = default_claude_max_5x ]; then plan=team_premium; else plan=team_standard; fi ;;
-  claude_enterprise) plan=enterprise ;;
-  *) exit 0 ;;
-esac
+# The same rules as the plan collector (aionas-plan-usage.sh, AIO-886), kept
+# in lib/claude-account.sh (_pr_plan) so the band's seat reads the same rule.
+plan=$(_pr_plan "$bt" "$ot" "$otier" "$utier")
+[ -n "$plan" ] || exit 0
 # An id only when it looks like one (the gateway's own check).
 acct=$(_pr_uuid "$acct")
 org=$(_pr_uuid "$org")

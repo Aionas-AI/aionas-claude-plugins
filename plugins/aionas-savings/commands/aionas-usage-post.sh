@@ -49,6 +49,16 @@ esac
 aionas_is_uint "$pct" && [ "$pct" -le 100 ] || exit 2
 aionas_is_uint "$reset" && [ "$reset" -gt 0 ] || exit 2
 
+# A local display fact, kept whatever the gateway can take (an older gateway,
+# a policy not yet refreshed): the band reads it (aionas_band_usage5h). Only
+# the POST below is gated. Whole percent and reset time, "<pct>|<reset>|<at>".
+if [ "$kind_in" = five_hour ] && aionas_enroll_has_alias; then
+  _ld="$(aionas_savings_dir)/usage"
+  if aionas_mkdir "$_ld"; then
+    printf '%s|%s|%s\n' "$pct" "$reset" "$(aionas_now)" | aionas_write_atomic "$_ld/mod5h.last" 2>/dev/null
+  fi
+fi
+
 aionas_enroll_has_alias || { echo skipped_not_enrolled; exit 0; }
 aionas_enroll_gateway >/dev/null 2>&1 || { echo skipped_not_enrolled; exit 0; }
 aionas_policy_has_capability plugin_rollout || { echo skipped_no_capability; exit 0; }

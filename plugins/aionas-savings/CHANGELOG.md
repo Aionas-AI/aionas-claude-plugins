@@ -2,6 +2,14 @@
 
 Each release is the git tag `aionas-savings-vX.Y.Z`. With auto-update on, Claude Code picks a release up from the marketplace; it applies from the next session.
 
+## 0.8.1 (2026-12-08)
+
+- **On Claude Desktop the band now shows your 5-hour window and your Claude seat.** Desktop has no status line, so the 5-hour figure now comes from the usage Claude Code itself reports, kept on the computer even when the gateway is older. The seat comes from the same plan scan the Aionas install already runs, now also started by the plugin, so a Desktop-only computer gets it; with no scan the plugin reads the Claude sign-in on the computer. When a figure is not known the band leaves it out. Nothing new leaves the computer.
+- **The Hebrew panel reads right to left properly**: text and headings flush right, cards and rows mirrored, the language switch on the mirrored side, and numbers and English names stay readable inside Hebrew lines.
+- **The "Ask about your usage" box is steadier**: a fixed height that scrolls inside, the question appears as a sent message at once, the box empties and greys out with "thinking…" until the answer arrives, then is ready for the next question; if the question fails, your text stays so you can send it again.
+- **"What's new" shows once**: after "Got it" (or once seen) neither the card nor the band chip comes back in later sessions; an update shows one card for the new version.
+- **Actions look like actions**: every clickable item in the side panel is now a real button, not grey text; grey stays for information only, and normal text keeps its colour after a question.
+
 ## 0.8.0 (2026-12-07)
 
 - **A calmer, one-line band, a side panel and a "What's new" card** (AIO‑1150): the band shows only what earns its place, every part explains itself on hover, and a click opens a panel with your numbers, this chat, recommendations, the savings methods, "Ask about your usage" and "Send a note to support" (English, with a switch to Hebrew). After an update a card says what changed, once. "Ask" and the panel need Claude Code 2.1.330 or newer; on an older engine they stay out of the way and the band works as before. The note to support carries the plugin and Claude Code versions, the surface, the method states, the chat size and the time, and nothing about the computer's hardware.

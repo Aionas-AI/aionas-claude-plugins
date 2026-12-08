@@ -81,6 +81,8 @@ export type PanelFacts = {
   now: number
   tz: number
   plugin: string | undefined
+  // the version whose What's new was seen, from the file the script keeps
+  seen: string | undefined
   claudeCode: string | undefined
   me: { name: string; org: string; role: string; computer: string } | undefined
   savings: { kind: 'usd' | 'api_value'; sinceUsd: number | undefined; sinceTokens: number | undefined; sinceDate: string | undefined; asOf: number } | undefined
@@ -165,6 +167,7 @@ export function parsePanelFacts(out: string): PanelFacts {
     now: 0,
     tz: 0,
     plugin: undefined,
+    seen: undefined,
     claudeCode: undefined,
     me: undefined,
     savings: undefined,
@@ -189,6 +192,9 @@ export function parsePanelFacts(out: string): PanelFacts {
         break
       case 'plugin':
         f.plugin = isVersion(p[1]) ? p[1] : undefined
+        break
+      case 'seen':
+        f.seen = isVersion(p[1]) ? p[1] : undefined
         break
       case 'claude_code':
         f.claudeCode = isVersion(p[1]) ? p[1] : undefined
@@ -280,9 +286,21 @@ export const dateLabel = (iso: string, lang: PanelLang): string => {
 }
 
 // "{n} tokens" with its values; a placeholder without a value stays as written.
-export function fill(t: string, vars: Record<string, string> = {}): string {
-  return t.replace(/\{([a-z]+)\}/g, (m: string, k: string) => vars[k] ?? m)
+// isolate: wrap each filled value in a Unicode first-strong isolate (U+2068 ...
+// U+2069) so a number, a date or an English name inside Hebrew keeps its own
+// direction and does not reorder the words around it.
+export function fill(t: string, vars: Record<string, string> = {}, isolate = false): string {
+  return t.replace(/\{([a-z]+)\}/g, (m: string, k: string) => {
+    const v = vars[k]
+    if (v === undefined) return m
+    return isolate && v !== '' ? `\u2068${v}\u2069` : v
+  })
 }
+
+const fillText = fill
+
+// The question box: a fixed height (the engine scrolls a longer text inside it).
+export const ASK_INPUT_ROWS = 3
 
 export const stringsOf = (lang: PanelLang): Strings => (lang === 'he' ? STRINGS.he : STRINGS.en)
 
@@ -330,6 +348,8 @@ const ps = {
   contextTokens: 0,
   baseUrl: undefined as string | undefined,
   turns: [] as Turn[],
+  askSeq: 0,
+  askDraft: '',
   sentOpen: -1,
   note: 'closed' as NoteState,
   noteRef: '',
@@ -370,6 +390,8 @@ async function readLang($: EngineInterface): Promise<PanelLang | undefined> {
 }
 
 async function readSeen($: EngineInterface): Promise<string | undefined> {
+  if (ps.seen !== undefined && ps.seen !== '') return ps.seen
+  if (ps.facts?.seen !== undefined) return ps.facts.seen
   try {
     const v = (await $.state.get(SEEN_REF)).value
     return typeof v === 'string' ? v : ps.seen
@@ -452,6 +474,7 @@ async function whatsNewSeen($: EngineInterface, version: string): Promise<void> 
   try {
     await $.state.set(SEEN_REF, version)
   } catch {}
+  await panelScript($, ['seen', version])
   $.ui.invalidate('ui.render')
 }
 
@@ -551,6 +574,10 @@ async function ask($: EngineInterface, q: string): Promise<void> {
   const question = q.trim()
   const f = ps.facts
   if (question === '' || f === undefined) return
+  // The box empties at once (a new field, since the engine keeps what was typed
+  // until another value is drawn) and the question shows as sent.
+  ps.askSeq += 1
+  ps.askDraft = ''
   const turn: Turn = { q: question.slice(0, 500), a: undefined, reason: undefined, meta: undefined, sent: '', isPending: true }
   ps.turns = [...ps.turns, turn].slice(-6)
   $.ui.invalidate('ui.render')
@@ -560,6 +587,10 @@ async function ask($: EngineInterface, q: string): Promise<void> {
   turn.meta = r.meta
   turn.sent = r.sent
   turn.isPending = false
+  // Answered: an empty, enabled box again. Failed: a fresh box that keeps the
+  // unsent question, so one press retries.
+  ps.askSeq += 1
+  ps.askDraft = r.answer === undefined ? question : ''
   $.ui.invalidate('ui.render')
 }
 
@@ -631,17 +662,18 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
   const s = stringsOf(c.lang)
   const isHe = c.lang === 'he'
   const t = isHe ? { dir: 'rtl' as const } : {}
+  const fill = (tpl: string, vars: Record<string, string> = {}): string => fillText(tpl, vars, isHe)
   const row = isHe ? ('row-reverse' as const) : ('row' as const)
   const isNarrow = e.props.bodyColumns < NARROW_COLUMNS
   const f = ps.facts
 
   const langSwitch = (
-    <Box key="p-lang" flexDirection="row" justifyContent="flex-end" columnGap={1}>
-      <Button key="p-lang-en" plain dimColor={isHe} onPress={() => void setLang($, 'en')}>
+    <Box key="p-lang" flexDirection={row} justifyContent="flex-end" columnGap={1}>
+      <Button key="p-lang-en" variant={isHe ? 'secondary' : 'primary'} onPress={() => void setLang($, 'en')}>
         {s.langEn}
       </Button>
       <Text dimColor>|</Text>
-      <Button key="p-lang-he" plain dimColor={!isHe} onPress={() => void setLang($, 'he')}>
+      <Button key="p-lang-he" variant={isHe ? 'primary' : 'secondary'} onPress={() => void setLang($, 'he')}>
         {s.langHe}
       </Button>
     </Box>
@@ -728,7 +760,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
         ))}
       </Box>
       <Box key="p-new-row" flexDirection={row} marginTop={1}>
-        <Button key="p-new-ok" plain onPress={() => void whatsNewSeen($, f.plugin ?? '')}>
+        <Button key="p-new-ok" variant="primary" onPress={() => void whatsNewSeen($, f.plugin ?? '')}>
           {s.whatsNewOk}
         </Button>
       </Box>
@@ -745,7 +777,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
         {why}
       </Text>
       <Box key={`${key}-row`} flexDirection={row}>
-        <Button key={`${key}-btn`} plain onPress={onPress}>
+        <Button key={`${key}-btn`} variant="primary" onPress={onPress}>
           {`${label} ›`}
         </Button>
       </Box>
@@ -809,11 +841,11 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
                 )}
                 <Box key={`p-rec-btns-${cd.id}`} flexDirection={row} columnGap={2}>
                   {m !== undefined && (
-                    <Button key={`p-rec-on-${cd.id}`} plain onPress={() => void cardTurnOn($, cd, m)}>
+                    <Button key={`p-rec-on-${cd.id}`} variant="primary" onPress={() => void cardTurnOn($, cd, m)}>
                       {s.recTurnOn}
                     </Button>
                   )}
-                  <Button key={`p-rec-hide-${cd.id}`} plain dimColor onPress={() => void cardHide($, cd)}>
+                  <Button key={`p-rec-hide-${cd.id}`} onPress={() => void cardHide($, cd)}>
                     {s.recHide}
                   </Button>
                 </Box>
@@ -849,19 +881,19 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
     let btn: RenderChildren = undefined
     if (byYou) {
       btn = (
-        <Button key={`p-m-b-${m.id}`} plain dimColor onPress={() => void bypassRun($, ['--end', m.id]).then(out => toastRefresh($, out))}>
+        <Button key={`p-m-b-${m.id}`} onPress={() => void bypassRun($, ['--end', m.id]).then(out => toastRefresh($, out))}>
           {s.turnOn}
         </Button>
       )
     } else if (!isOff && m.id === 'effort_default') {
       btn = (
-        <Button key="p-m-b-effort" plain dimColor onPress={() => void runScript($, [scriptPath($.plugin.root, 'commands/aionas-xhigh.sh')]).then(r => toastRefresh($, r.out))}>
+        <Button key="p-m-b-effort" onPress={() => void runScript($, [scriptPath($.plugin.root, 'commands/aionas-xhigh.sh')]).then(r => toastRefresh($, r.out))}>
           {s.allowMore}
         </Button>
       )
     } else if (!isOff && m.selfOverride) {
       btn = (
-        <Button key={`p-m-b-${m.id}`} plain dimColor onPress={() => void bypassRun($, [m.id, '1h']).then(out => toastRefresh($, out))}>
+        <Button key={`p-m-b-${m.id}`} onPress={() => void bypassRun($, [m.id, '1h']).then(out => toastRefresh($, out))}>
           {s.off1h}
         </Button>
       )
@@ -897,6 +929,9 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
     <Box key="p-ask-body" flexDirection="column" rowGap={1}>
       {ps.turns.map((tn, i) => (
         <Box key={`p-turn-${i}`} flexDirection="column">
+          <Text {...t} dimColor size="caption">
+            {s.askYou}
+          </Text>
           <Text {...t} weight="semibold">
             {tn.q}
           </Text>
@@ -905,10 +940,18 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
               {s.askThinking}
             </Text>
           ) : tn.a !== undefined ? (
-            <Markdown key={`p-ans-${i}`} text={tn.a} />
+            // Markdown has no direction prop in the engine: a Hebrew panel draws
+            // the answer as right-to-left Text (no markdown styling).
+            isHe ? (
+              <Text key={`p-ans-${i}`} {...t}>
+                {tn.a}
+              </Text>
+            ) : (
+              <Markdown key={`p-ans-${i}`} text={tn.a} />
+            )
           ) : (
-            <Text {...t} dimColor>
-              {tn.reason === 'unavailable' ? s.askUnavailable : fill(s.askNoAnswer, { reason: tn.reason ?? '' })}
+            <Text key={`p-err-${i}`} {...t} color={tn.reason === 'error' ? 'warning' : undefined} dimColor={tn.reason !== 'error'}>
+              {tn.reason === 'unavailable' ? s.askUnavailable : tn.reason === 'error' ? s.askError : fill(s.askNoAnswer, { reason: tn.reason ?? '' })}
             </Text>
           )}
           {tn.meta !== undefined && (
@@ -918,8 +961,6 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
               </Text>
               <Button
                 key={`p-sent-${i}`}
-                plain
-                dimColor
                 onPress={() => {
                   ps.sentOpen = ps.sentOpen === i ? -1 : i
                   $.ui.invalidate('ui.render')
@@ -937,7 +978,25 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
           )}
         </Box>
       ))}
-      <Input key="p-ask-input" placeholder={s.askPlaceholder} submitLabel={s.askSubmit} onSubmit={(v: string) => void ask($, v)} />
+      {ps.turns.some(tn => tn.isPending) ? (
+        // Greyed while the answer is on its way (the Input has no disabled prop):
+        // a dim box with the thinking line, drawn in place of the field.
+        <Box key="p-ask-wait" borderStyle="round" borderDimColor paddingX={1}>
+          <Text {...t} dimColor>
+            {s.askThinking}
+          </Text>
+        </Box>
+      ) : (
+        <Input
+          key={ps.askSeq === 0 ? 'p-ask-input' : `p-ask-input-${ps.askSeq}`}
+          rows={ASK_INPUT_ROWS}
+          placeholder={s.askPlaceholder}
+          submitLabel={s.askSubmit}
+          value={ps.askDraft}
+          autoFocus
+          onSubmit={(v: string) => void ask($, v)}
+        />
+      )}
       <Text {...t} dimColor size="caption">
         {s.askNote}
       </Text>
@@ -971,7 +1030,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
       </Box>
     ) : note === 'closed' ? (
       <Box key="p-note-open-row" flexDirection={row}>
-        <Button key="p-note-open" plain dimColor onPress={() => void openNote($, f, e.surface)}>
+        <Button key="p-note-open" onPress={() => void openNote($, f, e.surface)}>
           {s.noteBtn}
         </Button>
       </Box>
@@ -1009,8 +1068,6 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
         <Box key="p-note-row" flexDirection={row} columnGap={2} flexWrap="wrap">
           <Button
             key="p-note-meta"
-            plain
-            dimColor
             onPress={() => {
               ps.metaOpen = !ps.metaOpen
               $.ui.invalidate('ui.render')
@@ -1020,8 +1077,6 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
           </Button>
           <Button
             key="p-note-cancel"
-            plain
-            dimColor
             onPress={() => {
               ps.note = 'closed'
               $.ui.invalidate('ui.render')

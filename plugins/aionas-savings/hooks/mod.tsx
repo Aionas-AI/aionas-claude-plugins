@@ -623,13 +623,20 @@ async function readSeen($: EngineInterface): Promise<string | undefined> {
   }
 }
 
+// Kept in a small file by the panel script (the engine's state lasts one
+// session only, so every new session would show the card again) and in the
+// state for this session. True when either took it.
 async function writeSeen($: EngineInterface, version: string): Promise<boolean> {
+  let ok = false
   try {
     await $.state.set({ plugin: 'aionas-savings', key: 'whatsNewSeenVersion' } as const, version)
-    return true
-  } catch {
-    return false
-  }
+    ok = true
+  } catch {}
+  try {
+    const r = await run($, [script($.plugin.root, 'commands/aionas-panel.sh'), 'seen', version])
+    if (r.code === 0) ok = true
+  } catch {}
+  return ok
 }
 
 // After each read of the facts (never while drawing: a write is refused
@@ -640,7 +647,9 @@ async function writeSeen($: EngineInterface, version: string): Promise<boolean> 
 async function syncRelease($: EngineInterface, f: Facts): Promise<void> {
   const v = f.release.version
   if (v !== undefined && st.seenVersion !== null) {
-    if (st.seenVersion === undefined) {
+    // the file wins (the panel's "Got it" writes it too)
+    if (f.release.seen !== undefined) st.seenVersion = f.release.seen
+    else if (st.seenVersion === undefined) {
       const seen = await readSeen($)
       st.seenVersion = seen === undefined ? null : seen
     }

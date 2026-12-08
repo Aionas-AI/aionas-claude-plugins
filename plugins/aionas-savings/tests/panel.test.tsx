@@ -7,7 +7,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { EN, HE } from '../hooks/panel-strings.ts'
-import { chatActions, fmtTokens, parseInsights, parsePanelFacts } from '../hooks/panel.tsx'
+import { ASK_INPUT_ROWS, chatActions, fill, fmtTokens, parseInsights, parsePanelFacts } from '../hooks/panel.tsx'
 
 const T0 = 1796724000 // 2026-12-08T10:00:00Z; the fixture's clock is UTC+2
 const PANE = {
@@ -56,6 +56,9 @@ type World = {
   commands: string[]
   noteReply: string
   model: { prompt: string; system: string }[]
+  failModel: boolean
+  seen: string
+  gate: Promise<void> | undefined
   state: Map<string, unknown>
 }
 
@@ -79,6 +82,9 @@ function world(on: On): World {
     commands: [],
     noteReply: 'sent\t123',
     model: [],
+    failModel: false,
+    seen: '-',
+    gate: undefined,
     state: new Map(),
   }
   mock.clock(on, { now: T0 * 1000 })
@@ -107,8 +113,10 @@ function world(on: On): World {
     w.commands.push(e.command)
     return { text: '' } as never
   })
-  on('model.complete', ($, e) => {
+  on('model.complete', async ($, e) => {
+    if (w.gate !== undefined) await w.gate
     w.model.push({ prompt: String(e.prompt), system: String(e.system) })
+    if (w.failModel) throw new Error('boom')
     return {
       value: { isAnswered: true, text: 'Most go to long chats.', usage: { input_tokens: 900, output_tokens: 40, cache_read_input_tokens: 100, cache_creation_input_tokens: 0 } },
     } as never
@@ -142,7 +150,7 @@ function facts(w: World): string {
     const m = w.methods[id] as M
     lines.push(['method', id, m.state, m.active, m.so, m.released, m.until, 0, 0].join('\t'))
   }
-  lines.push('window\t-\t0\t-', 'compact_at\t200000\t55', w.handoff, `synced\t${T0}`, 'gateway_host\tgw.example.test', `lang\t${w.lang}`, `update\t${w.update}`)
+  lines.push('window\t-\t0\t-', 'compact_at\t200000\t55', w.handoff, `synced\t${T0}`, 'gateway_host\tgw.example.test', `lang\t${w.lang}`, `seen\t${w.seen}`, `update\t${w.update}`)
   lines.push(`cap\tsupport_note\t${w.caps.support}`, `cap\tsavings_insights\t${w.caps.insights}`, `suppress\t${w.suppress}`)
   if (w.insights !== undefined) lines.push(`insights\t${w.insights}`)
   return lines.join('\n')
@@ -432,6 +440,151 @@ describe('Ask about your usage', () => {
     expect(p).not.toContain('Noa Levi')
     await ui.press({ key: 'p-sent-0' })
     expect(await texts(ui)).toContain('QUESTION:')
+    await ui.unmount()
+  })
+})
+
+describe('Ask chat box and sending state (0.8.1)', () => {
+  test('a fixed-height box that empties on send, the question shown as sent, then the answer', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const before = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    expect(before?.props.rows).toBe(ASK_INPUT_ROWS)
+    const keyBefore = before?.key
+    await ui.input({ key: keyBefore ?? 'p-ask-input', text: 'What did I save?' })
+    const all = await texts(ui)
+    expect(all).toContain(EN.askYou)
+    expect(all).toContain('What did I save?')
+    const after = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    expect(after?.props.rows).toBe(ASK_INPUT_ROWS)
+    expect(after?.key).not.toBe(keyBefore)
+    await ui.unmount()
+  })
+
+  test('states: idle, sending (greyed), answered (empty, enabled), error (text kept)', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    // idle: the field, enabled, empty
+    const idle = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    expect(idle).toBeDefined()
+    expect(idle?.props.autoFocus).toBe(true)
+    // answered: back to an empty enabled field
+    await ui.input({ key: idle?.key ?? 'p-ask-input', text: 'What did I save?' })
+    const done = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    expect(done?.props.value ?? '').toBe('')
+    expect(await ui.find({ key: 'p-ask-wait' })).toBeUndefined()
+    // error: the unsent question stays in the new field
+    w.failModel = true
+    await ui.input({ key: done?.key ?? 'p-ask-input', text: 'Try again please' })
+    expect(await texts(ui)).toContain(EN.askError)
+    const failed = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    expect(failed?.props.value).toBe('Try again please')
+    await ui.unmount()
+  })
+
+  test('sending: the field is replaced by the greyed thinking box until the answer', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    let release: () => void = () => undefined
+    w.gate = new Promise<void>(r => {
+      release = r
+    })
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const box = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    void ui.input({ key: box?.key ?? 'p-ask-input', text: 'Slow one' })
+    await new Promise(r => setTimeout(r, 20))
+    expect(await ui.find({ key: 'p-ask-wait' })).toBeDefined()
+    expect(await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })).toBeUndefined()
+    expect(await texts(ui)).toContain('Slow one')
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(await ui.find({ key: 'p-ask-wait' })).toBeUndefined()
+    expect(await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })).toBeDefined()
+    await ui.unmount()
+  })
+})
+
+describe('Hebrew layout (0.8.1)', () => {
+  test('right to left everywhere, the switch mirrored, values isolated, answers as RTL text', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'p-lang-he' })
+    const sw = await ui.find({ key: 'p-lang' })
+    expect(sw?.props.flexDirection).toBe('row-reverse')
+    for (const text of [HE.recs, HE.methods, HE.ask, HE.askNote]) expect((await ui.find({ type: 'Text', text }))?.props.dir).toBe('rtl')
+    expect(fill('{n} tokens', { n: '150' }, true)).toBe('\u2068150\u2069 tokens')
+    expect(fill('{n} tokens', { n: '150' })).toBe('150 tokens')
+    const box = await ui.find({ type: 'Input', placeholder: HE.askPlaceholder })
+    await ui.input({ key: box?.key ?? 'p-ask-input', text: 'כמה חסכתי?' })
+    const ans = await ui.find({ type: 'Text', text: 'Most go to long chats.' })
+    expect(ans?.props.dir).toBe('rtl')
+    await ui.unmount()
+  })
+})
+
+describe('Actions look actionable, colours stay (0.8.1)', () => {
+  test('every action is a real button with chrome, never plain or grey text', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const buttons = await ui.findAll({ type: 'Button' })
+    expect(buttons.length > 3).toBe(true)
+    for (const b of buttons) {
+      expect([b.key, b.props.plain]).toEqual([b.key, undefined])
+      expect([b.key, b.props.dimColor]).toEqual([b.key, undefined])
+    }
+    expect((await ui.find({ key: 'p-note-open' }))?.props.variant ?? 'secondary').toBe('secondary')
+    await ui.unmount()
+  })
+
+  test('after a completed question the text colours are what they were on first open', async ($, on) => {
+    const w = world(on)
+    w.insights = THREE
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const snap = async () => {
+      const m = new Map<string, unknown>()
+      for (const tx of await ui.findAll({ type: 'Text' })) m.set(tx.text, `${String(tx.props.dimColor)}|${String(tx.props.color)}`)
+      return m
+    }
+    const first = await snap()
+    const box = await ui.find({ type: 'Input', placeholder: EN.askPlaceholder })
+    await ui.input({ key: box?.key ?? 'p-ask-input', text: 'What did I save?' })
+    const later = await snap()
+    for (const [text, style] of first) expect([text, later.get(text)]).toEqual([text, style])
+    await ui.unmount()
+  })
+})
+
+describe("What's new is kept across sessions (0.8.1)", () => {
+  test('a new session after "Got it" shows no card', async ($, on) => {
+    const w = world(on)
+    w.plugin = '0.8.1'
+    w.seen = '0.8.1' // the file the script keeps; the session state is empty
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await texts(ui)).not.toContain("What's new")
+    await ui.unmount()
+  })
+
+  test('an update to a new version shows one card, and "Got it" keeps it away', async ($, on) => {
+    const w = world(on)
+    w.plugin = '0.8.1'
+    w.seen = '0.8.0'
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await texts(ui)).toContain("What's new in 0.8.1")
+    await ui.press({ key: 'p-new-ok' })
+    expect(w.argv.some(a => a.join(' ').endsWith('aionas-panel.sh seen 0.8.1'))).toBe(true)
+    expect(await texts(ui)).not.toContain("What's new in 0.8.1")
     await ui.unmount()
   })
 })

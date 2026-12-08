@@ -42,7 +42,7 @@ button_works() {
 }
 
 computer() {
-  local src='{"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.0"}'
+  local src='{"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.1"}'
   t_enroll
   mkdir -p "$HOME/.claude"
   cat >"$(S)" <<EOF
@@ -67,7 +67,7 @@ test_flips_only_autoupdate_when_switch_on_and_button_works() {
   lib; t_rc 0 aionas_autoupdate_flip_run
   t_eq false "$(get extraKnownMarketplaces.aionas.autoUpdate)"
   t_eq "$before" "$(block)" "anything but the one scalar changed"
-  t_contains "$(cat "$(S)")" '"source": {"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.0"},' "source/ref not byte for byte"
+  t_contains "$(cat "$(S)")" '"source": {"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.1"},' "source/ref not byte for byte"
   t_eq true "$(get extraKnownMarketplaces.other.autoUpdate)"
   t_eq ok "$(cat "$(aionas_savings_dir)/update/selfcheck")"
   t_eq on "$(H rollout.auto_update_off | cut -f1)"
@@ -142,7 +142,7 @@ test_a_write_that_moves_anything_else_is_put_back() {
   # an editor that (wrongly) also moved the marketplace ref
   aionas_settings_edit() {
     _aionas_settings_backup "$1"
-    sed -e 's/"autoUpdate": true/"autoUpdate": false/' -e 's/aionas-savings-v0.8.0/main/' "$1" >"$1.x" && mv "$1.x" "$1"
+    sed -e 's/"autoUpdate": true/"autoUpdate": false/' -e 's/aionas-savings-v0.8.1/main/' "$1" >"$1.x" && mv "$1.x" "$1"
     return 0
   }
   t_rc 1 aionas_autoupdate_flip_run

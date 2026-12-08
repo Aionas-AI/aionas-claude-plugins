@@ -500,26 +500,52 @@ aionas_band_observe() {
   printf 'observe\t%s\n' "$_bo_sum"
 }
 
-# aionas_band_seat: "seat <plan|->", the Claude seat the plan report found
-# on this computer (hooks/plan-report.sh keeps it as the first field of
-# plan-report.last); "-" when not detected.
+# aionas_band_seat: "seat <plan|->", the Claude seat on this computer: what the
+# one install's plan collector scan found (seat.last, kept at session start by
+# hooks/plan-report.sh), else the first field of plan-report.last, else read
+# straight from the Claude login file (~/.claude.json, oauthAccount), which is
+# there on a Claude Desktop only computer whether or not a report went out;
+# "-" when neither tells (never invented, F10).
 aionas_band_seat() {
-  _bs=$(sed -n '1p' "$(aionas_savings_dir)/plan-report.last" 2>/dev/null)
+  _bs=$(sed -n '1p' "$(aionas_savings_dir)/seat.last" 2>/dev/null)
   _bs=${_bs%%|*}
   case "$_bs" in
     pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
-    *) _bs=- ;;
+    *) _bs=$(sed -n '1p' "$(aionas_savings_dir)/plan-report.last" 2>/dev/null); _bs=${_bs%%|*} ;;
+  esac
+  case "$_bs" in
+    pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
+    *)
+      _bs=
+      if . "$AIONAS_LIB/claude-account.sh" 2>/dev/null; then _bs=$(aionas_claude_plan_local 2>/dev/null); fi
+      case "$_bs" in
+        pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
+        *) _bs=- ;;
+      esac ;;
   esac
   printf 'seat\t%s\n' "$_bs"
 }
 
+# aionas_band_mod5h_file: where hooks/usage.tsx's five-hour reading is kept
+# locally ("<pct>|<reset>|<at>", the tap file's shape), by
+# commands/aionas-usage-post.sh, whatever the gateway can take.
+aionas_band_mod5h_file() { echo "$(aionas_savings_dir)/usage/mod5h.last"; }
+
 # aionas_band_usage5h: "usage5h <whole pct|-> <reset epoch|0>", the 5-hour
-# window from the status-line tap's last fresh reading (the limit guard's own
-# reader, lib/limit-guard.sh); the mod prefers its own newer reading.
+# window: the freshest of the status-line tap's last reading (the limit guard's
+# own reader, lib/limit-guard.sh; no status line on Claude Desktop) and the
+# mod's own local reading; a window already over is not shown.
 aionas_band_usage5h() {
   _bu=""
+  _bu_at=0
   if . "$AIONAS_LIB/limit-guard.sh" 2>/dev/null; then
-    _bu=$(aionas_lg_read "$(aionas_lg_five_file)" "$AIONAS_LG_FIVE_SPAN" "$(aionas_now)") || _bu=""
+    _bu_now=$(aionas_now)
+    for _bu_f in "$(aionas_lg_five_file)" "$(aionas_band_mod5h_file)"; do
+      _bu_r=$(aionas_lg_read "$_bu_f" "$AIONAS_LG_FIVE_SPAN" "$_bu_now") || continue
+      _bu_t=$(awk -F '|' 'NR == 1 { print $3 + 0 }' "$_bu_f" 2>/dev/null)
+      aionas_is_uint "$_bu_t" || _bu_t=0
+      if [ -z "$_bu" ] || [ "$_bu_t" -gt "$_bu_at" ]; then _bu=$_bu_r _bu_at=$_bu_t; fi
+    done
   fi
   case "$_bu" in
     *" "*) printf 'usage5h\t%s\t%s\n' "${_bu% *}" "${_bu#* }" ;;
@@ -527,7 +553,22 @@ aionas_band_usage5h() {
   esac
 }
 
-# aionas_band_release: "whatsnew <running version|-> <previous version|->"
+# aionas_whatsnew_seen: the version whose What's-new card was seen, kept in a
+# small file (the engine's own state lasts one session only); "-" when none.
+aionas_whatsnew_seen() {
+  _ws=$(sed -n '1p' "$(aionas_savings_dir)/whatsnew.seen" 2>/dev/null)
+  printf '%s\n' "$_ws" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+.0-9A-Za-z]*)?$' && [ ${#_ws} -le 32 ] || _ws=-
+  printf '%s' "$_ws"
+}
+
+# aionas_whatsnew_set_seen VERSION: remember it (exit 2 for a non-version).
+aionas_whatsnew_set_seen() {
+  printf '%s\n' "${1:-}" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+.0-9A-Za-z]*)?$' && [ ${#1} -le 32 ] || return 2
+  aionas_mkdir "$(aionas_savings_dir)" || return 1
+  printf '%s\n' "$1" | aionas_write_atomic "$(aionas_savings_dir)/whatsnew.seen"
+}
+
+# aionas_band_release: "whatsnew <running version|-> <previous version|-> <seen version|->"
 # (the mod shows What's new once per new version; a first install has no
 # previous version, lib/update.sh) and the update marker's
 # "update <latest|-> <state> <button 0|1>".
@@ -535,7 +576,7 @@ aionas_band_release() {
   . "$AIONAS_LIB/update.sh" 2>/dev/null || return 0
   _br_v=$(aionas_plugin_version)
   printf '%s\n' "$_br_v" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' || _br_v=-
-  printf 'whatsnew\t%s\t%s\n' "$_br_v" "$(aionas_update_prev_version)"
+  printf 'whatsnew\t%s\t%s\t%s\n' "$_br_v" "$(aionas_update_prev_version)" "$(aionas_whatsnew_seen)"
   aionas_update_state
 }
 

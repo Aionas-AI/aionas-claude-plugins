@@ -255,7 +255,7 @@ test_band_new_lines_follow_the_old_ones_and_say_not_known_as_dashes() {
   t_eq "$(printf 'observe\t-')" "$(line "$out" observe)"
   t_eq "$(printf 'seat\t-')" "$(line "$out" seat)"
   t_eq "$(printf 'usage5h\t-\t0')" "$(line "$out" usage5h)"
-  t_eq "$(printf 'whatsnew\t%s\t-' "$(aionas_plugin_version)")" "$(line "$out" whatsnew)"
+  t_eq "$(printf 'whatsnew\t%s\t-\t-' "$(aionas_plugin_version)")" "$(line "$out" whatsnew)"
   t_eq "$(printf 'update\t-\tnone\t0')" "$(line "$out" update)"
   t_eq 0 "$(t_calls)"
 }
@@ -311,11 +311,46 @@ test_band_usage5h_from_a_fresh_tap_reading_only() {
   t_eq "$(printf 'usage5h\t-\t0')" "$(line "$(band)" usage5h)"
 }
 
+test_band_usage5h_takes_the_mods_local_reading_when_there_is_no_tap() {
+  export AIONAS_NOW=$T0
+  mkdir -p "$(aionas_savings_dir)/usage"
+  printf '41|%s|%s\n' $((T0 + 7200)) $((T0 - 30)) >"$(aionas_savings_dir)/usage/mod5h.last"
+  t_eq "$(printf 'usage5h\t41\t%s' $((T0 + 7200)))" "$(line "$(band)" usage5h)" "Desktop: no status line, the mod's reading"
+  mkdir -p "$HOME/.aionas/agent/state/plan-usage"
+  printf '50|%s|%s' $((T0 + 3600)) $((T0 - 600)) >"$HOME/.aionas/agent/state/plan-usage/claude5h.last"
+  t_eq "$(printf 'usage5h\t41\t%s' $((T0 + 7200)))" "$(line "$(band)" usage5h)" "the newer reading wins (mod)"
+  printf '55|%s|%s' $((T0 + 3600)) $((T0 - 5)) >"$HOME/.aionas/agent/state/plan-usage/claude5h.last"
+  t_eq "$(printf 'usage5h\t55\t%s' $((T0 + 3600)))" "$(line "$(band)" usage5h)" "the newer reading wins (tap)"
+  export AIONAS_NOW=$((T0 + 7300))
+  t_eq "$(printf 'usage5h\t-\t0')" "$(line "$(band)" usage5h)" "both windows are over"
+}
+
+test_band_seat_falls_back_to_the_claude_login_file() {
+  aionas_mkdir "$(aionas_savings_dir)"
+  login() { printf '{"oauthAccount":{"billingType":"%s","organizationType":"%s","organizationRateLimitTier":"%s","emailAddress":"CANARY@example.com"}}' "$1" "$2" "$3" >"$HOME/.claude.json"; }
+  login stripe claude_max default_claude_max_5x
+  t_eq "$(printf 'seat\tmax_5x')" "$(line "$(band)" seat)"
+  login stripe claude_team default_claude_max_5x
+  t_eq "$(printf 'seat\tteam_premium')" "$(line "$(band)" seat)"
+  login stripe claude_pro default_claude_ai
+  t_eq "$(printf 'seat\tpro')" "$(line "$(band)" seat)"
+  printf 'enterprise|a|b|c|d\n' >"$(aionas_savings_dir)/plan-report.last"
+  t_eq "$(printf 'seat\tenterprise')" "$(line "$(band)" seat)" "the report wins when it has one"
+  rm -f "$(aionas_savings_dir)/plan-report.last"
+  login api claude_max default_claude_max_5x
+  t_eq "$(printf 'seat\t-')" "$(line "$(band)" seat)" "an API key has no seat"
+  login stripe something_new x
+  t_eq "$(printf 'seat\t-')" "$(line "$(band)" seat)" "unknown organization type"
+  rm -f "$HOME/.claude.json"
+  t_eq "$(printf 'seat\t-')" "$(line "$(band)" seat)" "no login file"
+  t_lacks "$(band)" CANARY
+}
+
 test_band_whatsnew_names_the_running_and_the_previous_cached_version() {
   local c="$HOME/.claude/plugins/cache/aionas/aionas-savings"
   mkdir -p "$c/0.8.0/.claude-plugin" "$c/0.7.0"
   printf '{"version":"0.8.0"}\n' >"$c/0.8.0/.claude-plugin/plugin.json"
-  t_eq "$(printf 'whatsnew\t0.8.0\t0.7.0')" "$(line "$(AIONAS_PLUGIN_ROOT="$c/0.8.0" band)" whatsnew)"
+  t_eq "$(printf 'whatsnew\t0.8.0\t0.7.0\t-')" "$(line "$(AIONAS_PLUGIN_ROOT="$c/0.8.0" band)" whatsnew)"
 }
 
 test_band_update_line_from_the_local_marketplace_copy() {
@@ -325,8 +360,17 @@ test_band_update_line_from_the_local_marketplace_copy() {
   printf '{"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.7.0"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
   aionas_mkdir "$(aionas_savings_dir)/update"
   printf 'ok\n' >"$(aionas_savings_dir)/update/selfcheck"
-  t_eq "$(printf 'update\t0.8.1\tavailable\t1')" "$(line "$(band)" update)"
+  t_eq "$(printf 'update\t0.8.2\tavailable\t1')" "$(line "$(band)" update)"
   t_eq 0 "$(t_calls)" "the band reads local files only"
+}
+
+test_whatsnew_seen_version_is_kept_in_a_file_across_sessions() {
+  t_eq "$(printf 'whatsnew\t%s\t-\t-' "$(aionas_plugin_version)")" "$(line "$(band)" whatsnew)" "nothing seen yet"
+  t_rc 0 bash "$T_PLUGIN/commands/aionas-panel.sh" seen 0.8.1
+  t_eq "$(printf 'whatsnew\t%s\t-\t0.8.1' "$(aionas_plugin_version)")" "$(line "$(SID=other-session band)" whatsnew)" "a new session sees it"
+  t_eq "seen${TAB}0.8.1" "$(bash "$T_PLUGIN/commands/aionas-panel.sh" facts | grep "^seen$TAB")"
+  t_rc 2 bash "$T_PLUGIN/commands/aionas-panel.sh" seen 'x;y'
+  t_eq "seen${TAB}0.8.1" "$(bash "$T_PLUGIN/commands/aionas-panel.sh" facts | grep "^seen$TAB")" "a bad value changes nothing"
 }
 
 test_band_not_enrolled_prints_no_new_line_either() {

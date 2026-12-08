@@ -64,6 +64,7 @@ panel_facts() {
   printf 'synced\t%s\n' "${_pf_f:-0}"
   printf 'gateway_host\t%s\n' "$(aionas_band_gateway_host)"
   printf 'lang\t%s\n' "$(aionas_insights_lang)"
+  printf 'seen\t%s\n' "$(aionas_whatsnew_seen)"
   # A newer plugin waiting (the update marker's file, lane P1a): a version
   # other than this one, else "-".
   _pf_up=$(_panel_version "$(sed -n '1p' "$_pf_dir/update/latest" 2>/dev/null)")
@@ -106,13 +107,17 @@ case "${1:-facts}" in
     aionas_insight_acted "$2" >/dev/null 2>&1
     exit 0
     ;;
+  seen)
+    aionas_whatsnew_set_seen "${2:-}" || exit 2
+    exit 0
+    ;;
   lang)
     aionas_insights_set_lang "${2:-}" || exit 2
     aionas_insights_sync force >/dev/null 2>&1
     exit 0
     ;;
   *)
-    echo "Usage: aionas-panel.sh [facts | shown <id>... | dismiss <id> | acted <id> | lang <en|he>]"
+    echo "Usage: aionas-panel.sh [facts | shown <id>... | dismiss <id> | acted <id> | lang <en|he> | seen <version>]"
     exit 2
     ;;
 esac

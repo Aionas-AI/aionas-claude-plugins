@@ -79,7 +79,7 @@ export type Facts = {
   todayTokens: number | null
   seat: string | undefined
   usage5h: { pct: number; reset: number } | undefined
-  release: { version: string | undefined; prev: string | undefined }
+  release: { version: string | undefined; prev: string | undefined; seen: string | undefined }
   update: { latest: string | undefined; state: UpdateFactState; hasButton: boolean }
 }
 
@@ -188,7 +188,7 @@ export const parseBand = (out: string): Facts => {
     todayTokens: null,
     seat: undefined,
     usage5h: undefined,
-    release: { version: undefined, prev: undefined },
+    release: { version: undefined, prev: undefined, seen: undefined },
     update: { latest: undefined, state: 'none', hasButton: false },
   }
   let armedAt = 0
@@ -264,7 +264,7 @@ export const parseBand = (out: string): Facts => {
         f.usage5h = /^[0-9]{1,3}$/.test(p[1] ?? '') && int(p[2]) > 0 ? { pct: Number(p[1]), reset: int(p[2]) } : undefined
         break
       case 'whatsnew':
-        f.release = { version: version(p[1]), prev: version(p[2]) }
+        f.release = { version: version(p[1]), prev: version(p[2]), seen: version(p[3]) }
         break
       case 'update':
         f.update = {

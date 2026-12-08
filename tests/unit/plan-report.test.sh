@@ -246,3 +246,35 @@ test_aio901_no_organization_fields_leaves_the_body_as_before() {
 }
 
 t_main "$@"
+
+# The band's seat (seat.last): the installed plan collector's own scan first,
+# else the Claude login file with the plan report's rule; never invented.
+seat_last() { cat "$(aionas_savings_dir)/seat.last" 2>/dev/null; }
+fake_collector() { # PLAN|"" : an installed collector whose dry run prints that plan
+  local d="$HOME/.aionas/agent/tools"; mkdir -p "$d"
+  { echo '#!/bin/bash'; echo 'echo "$*" >"$(dirname "$0")/args.txt"'
+    [ -n "$1" ] && echo "echo 'PAYLOAD claude_code {\"tool\":\"claude_code\",\"source\":\"plan_usage\",\"plan\":{\"vendor_plan_id\":\"$1\"},\"windows\":[]}'"
+    echo 'echo "Claude Code|x plan"'; } >"$d/aionas-plan-usage.sh"
+}
+
+test_the_seat_is_the_installed_collectors_scan_and_sends_nothing_itself() {
+  t_enroll; export AIONAS_NOW=$T0 AIONAS_BASH=/bin/bash
+  claude_json invoice claude_team default_claude_ai
+  fake_collector max_20x
+  hook >/dev/null
+  t_eq "max_20x|$T0" "$(seat_last)" "the collector's answer wins"
+  t_eq "sweep --only claude --dry-run" "$(cat "$HOME/.aionas/agent/tools/args.txt")" "its own dry run, nothing sent by it"
+}
+
+test_the_seat_falls_back_to_the_login_file_and_hides_when_unknown() {
+  t_enroll; export AIONAS_NOW=$T0 AIONAS_BASH=/bin/bash
+  claude_json invoice claude_team default_claude_max_5x
+  hook >/dev/null
+  t_eq "team_premium|$T0" "$(seat_last)" "no collector installed"
+  fake_collector ""
+  hook >/dev/null
+  t_eq "team_premium|$T0" "$(seat_last)" "a collector that finds nothing: the login file's rule"
+  claude_json api claude_team default_claude_max_5x
+  hook >/dev/null
+  t_eq "" "$(seat_last)" "an API key has no seat: nothing kept"
+}

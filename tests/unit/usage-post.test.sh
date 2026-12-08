@@ -33,6 +33,16 @@ post() { bash "$CMD" "$@"; }
 modlast() { echo "$(aionas_savings_dir)/usage/mod.last"; }
 body() { t_call "$(t_calls)" body; }
 
+test_the_five_hour_reading_is_kept_locally_even_without_the_capability() {
+  setup some_other_capability
+  t_eq skipped_no_capability "$(post five_hour 63 $RESET5)"
+  t_eq 0 "$(t_calls)"
+  t_eq "63|$RESET5|$NOW0" "$(cat "$(aionas_savings_dir)/usage/mod5h.last")"
+  t_eq false "$([ -e "$(modlast)" ] && echo true || echo false)" "mod.last stays a record of posts"
+  t_eq skipped_no_capability "$(post seven_day 40 $RESET7)"
+  t_eq "63|$RESET5|$NOW0" "$(cat "$(aionas_savings_dir)/usage/mod5h.last")" "the weekly figure is not kept"
+}
+
 test_a_weekly_post_has_exactly_the_wire_body() {
   setup
   t_eq posted "$(post seven_day 41 $RESET7)"

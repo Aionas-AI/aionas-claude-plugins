@@ -9,6 +9,7 @@ file plugins/aionas-savings/commands/aionas-bypass.sh
 file plugins/aionas-savings/commands/aionas-handoff.md
 file plugins/aionas-savings/commands/aionas-local-count.sh
 file plugins/aionas-savings/commands/aionas-panel.sh
+file plugins/aionas-savings/commands/aionas-prompt-use.sh
 file plugins/aionas-savings/commands/aionas-support-note.sh
 file plugins/aionas-savings/commands/aionas-update.sh
 file plugins/aionas-savings/commands/aionas-usage-post.sh
@@ -114,6 +115,7 @@ hook plugins/aionas-savings/hooks/hooks.json "modules": ["./mod.tsx"]
 http GET "/enroll/v1/savings/insights?$_is_q"
 http GET /enroll/v1/savings/policy
 http GET /enroll/v1/scripts/manifest
+http POST "/enroll/v1/savings/prompts/$id/use"
 http POST /cc-quota/v1/samples
 http POST /enroll/v1/cc-session-git
 http POST /enroll/v1/health

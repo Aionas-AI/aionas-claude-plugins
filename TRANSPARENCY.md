@@ -21,7 +21,7 @@ Metadata only. The plugin sends names, numbers, versions and times. It never sen
 - In a git folder: the branch, the newest commit and the repository's bare name (never the remote address).
 - Which AI tools are installed (names of apps and extensions, as the install detects them).
 - Claude Desktop's session transcript, for one thing only: the prompt's id field (never its text).
-- Cursor's hook file, only to find and remove the install's own entry (see the four switches).
+- Cursor's hook file, only to find and remove the install's own entry (see "What it may change on the computer").
 
 ## What it sends, and to where
 
@@ -29,7 +29,7 @@ All of this goes only to your organization's gateway, and each call below is mad
 
 | What | When | What is in it |
 |---|---|---|
-| Health report | at most once a day, and when something changes | The plugin and Claude Code versions; for each piece the plugin keeps (collector, tap, scanner, helper scripts, settings, last sends, the four switches, the update button) a state word, a version, a time and a short code; the names of settings keys or items it would change. Names, versions, states and times only. |
+| Health report | at most once a day, and when something changes | The plugin and Claude Code versions; for each piece the plugin keeps (collector, tap, scanner, helper scripts, settings, last sends, the four behaviors below, the update button) a state word, a version, a time and a short code; the names of settings keys or items it would change. Names, versions, states and times only. |
 | A note to support | only when you press "Send a note to support" in the panel | The note you typed (up to 1000 characters), the plugin and Claude Code versions, the surface (terminal, desktop, ...), which methods are on, the chat size, the saving, the last sync time. No hardware, no computer name, no chat content. Your gateway files it as a support issue, together with who you are in Aionas (name, user id, role), your organization and the computer id. |
 | Recommendations request | when you open the panel, at most once an hour | Your language and your time-zone offset, and the ids of recommendations you hid. The answer is up to three fixed-text recommendations built from numbers already reported. No model writes them. |
 | Usage windows | when a figure changes | The 5-hour or weekly window: its kind, percent used, reset time, and your Claude account and organization ids. This lets the Seats screen show a weekly figure even when you only use Claude Desktop. |
@@ -54,27 +54,24 @@ Two things happen outside the plugin, and are named here so the list is complete
 
 ## What it may change on the computer
 
-Almost everything above only reads. Four behaviors can change something on your computer. They change what the plugin does, not how Claude behaves, and each is a switch on your organization's Aionas gateway:
+Almost everything above only reads. The plugin may change four things on your computer. They change what the plugin does, not how Claude behaves:
 
-| Switch | What it does |
+| Behavior | What it does |
 |---|---|
-| Settings fix | Keeps a closed list of Claude Code settings as Aionas set them: usage telemetry on and pointed at your own gateway, the header helper, the status-line tap, tool search while your organization's tool-search method is on, and the effort default where you set none. The list is the file `security/settings-allowlist.txt` in this repository; the gateway cannot send a key, an address or a command, only choose among the values a rule allows. |
-| Leftover cleanup | Removes what an earlier Aionas install left behind, from a closed list: the old quota poller's launch agents and files, the skills-folder copy placed when GitHub was unreachable, the effort and sub-agent values an old install pinned (your earlier value is put back), and old `.prev` script copies. One named file or one empty folder at a time; never a recursive delete. |
-| Cursor wrapper removal | Removes the one install's own hook entry from Cursor's hook file and its two wrapper scripts, once the plugin reports Cursor's turns itself. Your other hooks stay. |
-| Auto-update off | Sets the plugin's silent auto-update to off, so you update with the plugin's Update button. Only after the button's own self-check passed on this computer. |
+| Settings fix | May correct a closed list of Claude Code settings to the values Aionas set: usage telemetry on and pointed at your own gateway, the header helper, the status-line tap, tool search while your organization's tool-search method is on, and the effort default where you set none. The list is the file `security/settings-allowlist.txt` in this repository; the gateway cannot send a key, an address or a command, only choose among the values a rule allows. |
+| Leftover cleanup | May remove, by exact file name, what an earlier Aionas install left behind, from a closed list: the old quota poller's launch agents and files, the skills-folder copy placed when GitHub was unreachable, the effort and sub-agent values an old install pinned (your earlier value is put back), and old `.prev` script copies. One named file or one empty folder at a time; never a recursive delete. |
+| Cursor reporting | The plugin reports Cursor's turns itself. Once it does, it may remove the install's own hook entry from Cursor's hook file and the install's two old wrapper scripts. Your other hooks stay. |
+| Update by click | The plugin may set its silent auto-update to off, so you update with the plugin's Update button. This is done only after the button's own self-check passed on this computer. |
 
-Rules that hold for all four:
+What holds for all four:
 
-- **Defaults.** On for organizations created after the upgrade to gateway v0.34.0 (a new customer deployment included). Off for organizations that were already customers at the upgrade, until Aionas turns them on together with you. A switch can be set for a person, a team or the whole organization.
-- **Emergency stop.** An organization-level halt on the gateway turns all four off and wins over every other setting; it takes effect at the next policy refresh (at most an hour).
-- **48 hours.** If the computer's last good policy answer is more than 48 hours old, all four count as off.
-- **Old gateway.** A gateway that does not list the switches leaves all four off.
+- **They follow the policy your own gateway sends.** If the computer has no recent policy answer from its gateway (none, or the last good one is more than 48 hours old), the plugin changes nothing.
 - **Never routing, keys or the update source.** The plugin never touches `ANTHROPIC_BASE_URL`, `apiKeyHelper`, API keys or tokens, marketplaces' source or reference, other plugins, permissions, hooks or models. This is refused in code, whatever a policy says. The only update-related value it may set is the marketplace's `autoUpdate`.
 - **Safe writes.** Every edit goes through one guarded editor: written only if the file is unchanged since it was read, a copy of the file kept first in `~/.aionas/agent/savings/backup/` (three newest per file), every other byte kept, and a log of key names only.
-- **Turning a switch off later undoes nothing.** The backup copy is the way back.
+- **Nothing is undone automatically.** The backup copy is the way back.
 - Changes apply from your next Claude Code session.
 
-Separately, an older, savings-method behavior (not one of the four switches): the "unused services" method turns off, in your own Claude Code settings, MCP servers, connectors and skills with no calls in 30 days; `/mcp` turns one back on.
+Separately, an older, savings-method behavior: the "unused services" method turns off, in your own Claude Code settings, MCP servers, connectors and skills with no calls in 30 days; `/mcp` turns one back on.
 
 ## How to check
 
@@ -90,7 +87,6 @@ Separately, an older, savings-method behavior (not one of the four switches): th
 - In Claude Code: `/plugin uninstall aionas-savings@aionas`, then `/plugin marketplace remove aionas`. Taking the plugin out of the catalog also removes it from every computer that has it.
 - To disconnect the computer completely, open `~/.aionas/Disconnect Aionas.command` (macOS), run `~/.aionas/disconnect-aionas.sh` (Linux) or open `~/.aionas/Disconnect-Aionas.cmd` (Windows). It puts back what the install changed.
 - The plugin's own working folder, `~/.aionas/agent/savings/`, can be deleted by hand; it holds state only.
-- Ask your Aionas administrator to turn the four switches off first if you want no further changes while you decide.
 
 ## What each version reads and does
 
@@ -98,9 +94,9 @@ Newest first. "Not recorded" means the release notes do not say and this page wi
 
 ### 0.8.0 (2026-12-07)
 
-- **Reads:** Claude Code's usage windows through the panel; the size of the chat and tokens used today; Claude Code's plugin records and the marketplace copy (for versions); Claude Code's settings file (for the closed list and the update entry); `scan-deferred` (the install's marker that the first scan was left to the plugin); the Cursor hook file (behind its switch); the list of AI tools on the computer, again whenever it changes.
+- **Reads:** Claude Code's usage windows through the panel; the size of the chat and tokens used today; Claude Code's plugin records and the marketplace copy (for versions); Claude Code's settings file (for the closed list and the update entry); `scan-deferred` (the install's marker that the first scan was left to the plugin); the Cursor hook file (to find the install's own entry); the list of AI tools on the computer, again whenever it changes.
 - **Sends** (each only when the gateway's policy lists it): the health report; a support note when you send one; the recommendations request (language and time-zone offset); the usage windows (source `mod`) with account and organization ids; session start and compact events; the tool list when it changes; Cursor turn counts from the plugin's own hooks; the repository's bare name on an override.
-- **May change on the computer:** the four switches above (on for new organizations, off for existing ones until turned on with Aionas). Keeps the helper scripts, the Cursor reporter and the history scanner up to date from the plugin's closed list of fingerprints. Runs the first history scan after your first session when the install left it for later.
+- **May change on the computer:** the four behaviors above. Keeps the helper scripts, the Cursor reporter and the history scanner up to date from the plugin's closed list of fingerprints. Runs the first history scan after your first session when the install left it for later.
 - **New for you:** a calmer one-line band, a side panel with your numbers, recommendations, savings methods, "Ask about your usage" and "Send a note to support" (English, Hebrew switch); an update button and a "What's new" card. The panel and "Ask" need Claude Code 2.1.330 or newer.
 - **Needs** a gateway that lists the matching capabilities; on an older gateway it behaves as 0.7.0.
 

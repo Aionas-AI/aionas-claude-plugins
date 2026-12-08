@@ -16,6 +16,12 @@
 //   the methods, with the toggles the person may use (none when the
 //     organization turned a method off); effort: "allow xhigh 10 min"
 //   Ask about your usage (hooks/ask.ts)
+//   Optimize (AIO-1169, AIO-1160 folded in, wave 34.1): the "Context at the
+//     start of every chat" card and one Optimize action per section the
+//     gateway serves a prompt for (ids and versions in the policy answer,
+//     never the text); nothing without savings_prompts or without a gateway.
+//     Pressing one asks the gateway for the text (commands/aionas-prompt-use.sh,
+//     which records the use) and opens it; the plugin holds no prompt text.
 //   footer: who, plan/route, versions, policy sync time, and "Send a note to
 //     support" with the visible list of everything sent with it (W34-10)
 //
@@ -53,6 +59,11 @@ const NARROW_COLUMNS = 44
 const CARD_METHODS = ['handoff', 'subagent_sonnet', 'unused_services', 'effort_default']
 const BAND_METHODS = ['effort_default', 'subagent_sonnet', 'handoff', 'unused_services', 'write_minimum']
 const MAX_CARDS = 3
+// The side-panel sections a savings prompt may belong to (the "section" of a
+// gateway prompt entry); any other section id is ignored. start_context is
+// the "Context at the start of every chat" card, drawn only with its entry.
+export const PROMPT_SECTIONS = ['start_context', 'this_chat', 'for_you', 'methods'] as const
+export type PromptSection = (typeof PROMPT_SECTIONS)[number]
 
 const LANG_REF = { plugin: 'aionas-savings', key: 'panelLang' } as const
 const SEEN_REF = { plugin: 'aionas-savings', key: 'whatsNewSeenVersion' } as const
@@ -77,6 +88,7 @@ export type PCard = {
   action: string | undefined
 }
 export type PInsights = { days: number | undefined; cards: PCard[] }
+export type PPrompt = { section: PromptSection; id: string; version: string }
 export type PanelFacts = {
   now: number
   tz: number
@@ -92,7 +104,9 @@ export type PanelFacts = {
   update: string | undefined
   gatewayHost: string | undefined
   lang: PanelLang
-  caps: { supportNote: boolean; insights: boolean }
+  caps: { supportNote: boolean; insights: boolean; prompts: boolean }
+  // one per section at most, only while the gateway lists savings_prompts
+  prompts: PPrompt[]
   suppress: string[]
   whatsNew: string[]
   insights: PInsights | undefined
@@ -117,6 +131,7 @@ export const clean = (s: string, max: number): string =>
     .slice(0, max)
 
 const CARD_ID = /^[a-z][a-z0-9_.:-]{0,63}$/
+const PROMPT_ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 
 // The cached GET /enroll/v1/savings/insights answer -> at most 3 cards, in
 // the server's order, without the ones held back on this computer. Unknown
@@ -177,7 +192,8 @@ export function parsePanelFacts(out: string): PanelFacts {
     update: undefined,
     gatewayHost: undefined,
     lang: 'en',
-    caps: { supportNote: false, insights: false },
+    caps: { supportNote: false, insights: false, prompts: false },
+    prompts: [],
     suppress: [],
     whatsNew: [],
     insights: undefined,
@@ -242,7 +258,22 @@ export function parsePanelFacts(out: string): PanelFacts {
       case 'cap':
         if (p[1] === 'support_note') f.caps.supportNote = p[2] === '1'
         if (p[1] === 'savings_insights') f.caps.insights = p[2] === '1'
+        if (p[1] === 'savings_prompts') f.caps.prompts = p[2] === '1'
         break
+      case 'prompt': {
+        const sec = PROMPT_SECTIONS.find(x => x === p[1])
+        if (
+          sec !== undefined &&
+          !f.prompts.some(x => x.section === sec) &&
+          p[2] !== undefined &&
+          PROMPT_ID.test(p[2]) &&
+          !p[2].includes('..') &&
+          p[3] !== undefined &&
+          /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(p[3])
+        )
+          f.prompts.push({ section: sec, id: p[2], version: p[3] })
+        break
+      }
       case 'suppress':
         f.suppress = (dash(p[1]) ?? '').split(',').filter(x => CARD_ID.test(x))
         break
@@ -258,6 +289,7 @@ export function parsePanelFacts(out: string): PanelFacts {
     }
   }
   if (f.caps.insights && insightsJson !== undefined) f.insights = parseInsights(insightsJson, f.suppress)
+  if (!f.caps.prompts) f.prompts = []
   return f
 }
 
@@ -338,6 +370,14 @@ export const routeOf = (baseUrl: string | undefined, gatewayHost: string | undef
   return host === gatewayHost ? 'gateway' : 'claude_subscription'
 }
 
+// The prompt entry of a section, when its Optimize action is drawn: the
+// gateway lists savings_prompts and an entry for the section, and the panel is
+// in the desktop app or the terminal (the two surfaces the use is recorded for).
+export function promptFor(f: PanelFacts, section: PromptSection, surface: string | undefined): PPrompt | undefined {
+  if (!f.caps.prompts || (surface !== 'desktop' && surface !== 'terminal')) return undefined
+  return f.prompts.find(p => p.section === section)
+}
+
 // ---------------------------------------------------------------- state
 
 const ps = {
@@ -359,6 +399,9 @@ const ps = {
   shown: [] as string[],
   lang: undefined as PanelLang | undefined,
   seen: undefined as string | undefined,
+  // per section: the press in flight or the one that failed (its event_uid is
+  // kept, so pressing again retries the same use and the gateway counts it once)
+  opt: {} as Record<string, { uid: string; state: 'busy' | 'error'; code: string }>,
 }
 
 async function nowMs($: EngineInterface): Promise<number> {
@@ -534,6 +577,83 @@ async function newChat($: EngineInterface, surface: string | undefined, s: Strin
   $.ui.toast(s.coldCopied)
 }
 
+// The gateway's answer to a use: the text, when it names this prompt.
+export function promptText(out: string, id: string): string | undefined {
+  try {
+    const v: unknown = JSON.parse(out)
+    if (v === null || typeof v !== 'object') return undefined
+    const o = v as Record<string, unknown>
+    if (o.prompt_id !== id || typeof o.text !== 'string' || o.text.trim() === '') return undefined
+    return o.text.slice(0, 32000)
+  } catch {
+    return undefined
+  }
+}
+
+const newUid = (): string | undefined => {
+  try {
+    return crypto.randomUUID()
+  } catch {
+    return undefined
+  }
+}
+
+// Optimize (AIO-1169): one POST that returns the prompt text and records the
+// use, then the text opens. Desktop: a new chat of its own in this folder (the
+// app's new-session link), else the text is copied. Terminal: /clear, then the
+// text is put in the prompt box for the person to send. A failed POST opens
+// nothing (no prompt of the plugin's own) and keeps the event_uid for a retry.
+async function optimize($: EngineInterface, p: PPrompt, surface: string | undefined, s: Strings): Promise<void> {
+  const cur = ps.opt[p.section]
+  if (cur?.state === 'busy') return
+  const uid = cur?.uid ?? newUid()
+  if (uid === undefined || (surface !== 'desktop' && surface !== 'terminal')) return
+  ps.opt = { ...ps.opt, [p.section]: { uid, state: 'busy', code: '' } }
+  $.ui.invalidate('ui.render')
+  const r = await runScript($, [scriptPath($.plugin.root, 'commands/aionas-prompt-use.sh'), p.id, surface, uid])
+  const [head, ...rest] = r.out.split('\n')
+  const text = r.code === 0 && head === 'ok' ? promptText(rest.join('\n'), p.id) : undefined
+  if (text === undefined) {
+    const m = /^error\t([0-9]{3})$/.exec(head ?? '')
+    ps.opt = { ...ps.opt, [p.section]: { uid, state: 'error', code: m?.[1] ?? '000' } }
+    $.ui.invalidate('ui.render')
+    return
+  }
+  const { [p.section]: _done, ...left } = ps.opt
+  ps.opt = left
+  $.ui.invalidate('ui.render')
+  if (surface === 'desktop') {
+    let cwd = ''
+    try {
+      cwd = await $.session.cwd()
+    } catch {
+      cwd = ''
+    }
+    const url = `claude://code/new?q=${encodeURIComponent(text)}&folder=${encodeURIComponent(cwd)}`
+    const o = await runScript($, [scriptPath($.plugin.root, 'hooks/handoff-wake.sh'), 'open-app', url])
+    if (o.code === 0) {
+      $.ui.toast(s.optimizeOpened)
+      return
+    }
+    await $.ui.copy({ text }).catch(() => undefined)
+    $.ui.toast(s.optimizeCopied)
+    return
+  }
+  await $.command.run({ command: 'clear' }).catch(() => undefined)
+  let filled = false
+  try {
+    filled = (await $.prompt.fill({ text })).isFilled
+  } catch {
+    filled = false
+  }
+  if (filled) {
+    $.ui.toast(s.optimizeFilled)
+    return
+  }
+  await $.ui.copy({ text }).catch(() => undefined)
+  $.ui.toast(s.optimizeCopied)
+}
+
 async function cardTurnOn($: EngineInterface, c: PCard, method: string): Promise<void> {
   const out = await bypassRun($, ['--end', method])
   await panelScript($, ['acted', c.id])
@@ -703,14 +823,46 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
   const pct = fiveHourPct()
   const fh = sharedState().usage.fiveHour
 
-  const section = (key: string, title: string, body: RenderChildren) => (
-    <Box key={key} flexDirection="column" rowGap={1} marginTop={1}>
-      <Text {...t} weight="semibold" size="footnote" dimColor>
-        {title}
+  // The Optimize action of a section (AIO-1169): only with its prompt entry.
+  const optStatus = (p: PPrompt) => {
+    const o = ps.opt[p.section]
+    if (o === undefined) return undefined
+    return o.state === 'busy' ? (
+      <Text key={`p-opt-st-${p.section}`} {...t} dimColor size="footnote">
+        {s.optimizeBusy}
       </Text>
-      {body}
-    </Box>
-  )
+    ) : (
+      <Text key={`p-opt-st-${p.section}`} {...t} color="warning" size="footnote">
+        {fill(s.optimizeFailed, { code: o.code })}
+      </Text>
+    )
+  }
+  const section = (key: string, title: string, body: RenderChildren, opt?: PromptSection) => {
+    const p = opt === undefined || f === undefined ? undefined : promptFor(f, opt, e.surface)
+    if (p === undefined)
+      return (
+        <Box key={key} flexDirection="column" rowGap={1} marginTop={1}>
+          <Text {...t} weight="semibold" size="footnote" dimColor>
+            {title}
+          </Text>
+          {body}
+        </Box>
+      )
+    return (
+      <Box key={key} flexDirection="column" rowGap={1} marginTop={1}>
+        <Box key={`${key}-head`} flexDirection={row} justifyContent="space-between" columnGap={1}>
+          <Text {...t} weight="semibold" size="footnote" dimColor>
+            {title}
+          </Text>
+          <Button key={`p-opt-${p.section}`} onPress={() => void optimize($, p, e.surface, s)}>
+            {`${s.optimizeBtn} ›`}
+          </Button>
+        </Box>
+        {optStatus(p)}
+        {body}
+      </Box>
+    )
+  }
 
   // The figure: the saving, or "Observing only" (never a saving, W34-6).
   let heroMain = s.savedNone
@@ -810,7 +962,31 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
         nowCards
       )}
     </Box>,
+    'this_chat',
   )
+
+  // Context at the start of every chat (AIO-1169): drawn only when the
+  // gateway serves its prompt; the button is that section's Optimize action.
+  const startP = promptFor(f, 'start_context', e.surface)
+  const startCtx =
+    startP === undefined ? undefined : (
+      <Box key="p-start" flexDirection="column" rowGap={1} marginTop={1}>
+        <Text {...t} weight="semibold" size="footnote" dimColor>
+          {s.startTitle}
+        </Text>
+        <Box key="p-start-card" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+          <Text {...t} dimColor>
+            {s.startWhy}
+          </Text>
+          {optStatus(startP)}
+          <Box key="p-start-row" flexDirection={row} {...end}>
+            <Button key="p-opt-start_context" variant="primary" onPress={() => void optimize($, startP, e.surface, s)}>
+              {`${s.startBtn} ›`}
+            </Button>
+          </Box>
+        </Box>
+      </Box>
+    )
 
   // For you: the server's cards as they are.
   const cards = f.insights?.cards ?? []
@@ -868,6 +1044,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
         </Text>
       )}
     </Box>,
+    'for_you',
   )
 
   // The methods: a toggle only where the person may use it.
@@ -928,6 +1105,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
     <Box key="p-methods-list" flexDirection="column" rowGap={0}>
       {f.methods.map(methodRow)}
     </Box>,
+    'methods',
   )
 
   // Ask about your usage.
@@ -1125,6 +1303,7 @@ export function drawPanel($: EngineInterface, e: RenderInput<'Pane'>, c: DrawCtx
       {whatsNew}
       {hero}
       {now}
+      {startCtx}
       {recs}
       {methods}
       {chat}

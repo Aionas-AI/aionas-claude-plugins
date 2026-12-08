@@ -30,6 +30,8 @@ Two samples go to `POST /cc-quota/v1/samples` on the organization's own gateway 
 - **Plan report** (once a day, or at once when the plan or organization changes): `tool` (`claude_code`), `source` (`plan_usage`), `observed_at`, `plan.vendor_plan_id`, and from Claude's login file, when present: `account_uuid`, `organization_uuid` and `organization_name` (the Claude organization's id and name; control and bidi characters dropped, at most 128 characters).
 - **Usage probe** (at most every 4 hours): `tool`, `source` (`usage_cmd`), `observed_at`, the same `account_uuid`, `organization_uuid` and `organization_name`, `claude_version` (only when the install folder names it), `windows` (`weekly_all`, 10080 minutes), and `usage_raw`: the **full text** of Claude Code's own `/usage` result, at most 32 KiB. That text includes Claude Code's "What's contributing" section: local folder names, skill, sub-agent, MCP and plugin names, and request counts.
 
+**Optimize** (0.8.3, AIO‑1169): a press of an Optimize action in the side panel sends `POST /enroll/v1/savings/prompts/{prompt_id}/use` with exactly `event_uid` (made on the computer), `version`, `surface` (`desktop` or `terminal`) and `plugin_version`, and opens the prompt text the gateway answers with. The plugin holds no prompt text; without a gateway that lists `savings_prompts`, no Optimize action is shown.
+
 The full list of what the plugin sends is in the [repository README](../../README.md) and `security/egress-manifest.txt`.
 
 ## Test

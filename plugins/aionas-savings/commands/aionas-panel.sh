@@ -16,7 +16,13 @@
 #       lang <en|he>                       (the panel's language, kept here so
 #                                           it outlives the session)
 #       update <version a newer plugin is waiting at|->
-#       cap <support_note|savings_insights> <1|0>
+#       cap <support_note|savings_insights|savings_prompts> <1|0>
+#       prompt <section> <prompt_id> <version>
+#                                          (AIO-1169: one per side-panel
+#                                           section the gateway serves a prompt
+#                                           for; ids and versions only, never
+#                                           the text; only with a gateway that
+#                                           lists savings_prompts)
 #       suppress <ids held back, comma separated|->
 #       whatsnew <item>                    (only when lib/changelog.sh gives
 #                                           the items of this version)
@@ -70,9 +76,10 @@ panel_facts() {
   _pf_up=$(_panel_version "$(sed -n '1p' "$_pf_dir/update/latest" 2>/dev/null)")
   [ "$_pf_up" = "$_pf_plugin" ] && _pf_up=-
   printf 'update\t%s\n' "$_pf_up"
-  for _pf_c in support_note savings_insights; do
+  for _pf_c in support_note savings_insights savings_prompts; do
     if aionas_policy_has_capability "$_pf_c"; then printf 'cap\t%s\t1\n' "$_pf_c"; else printf 'cap\t%s\t0\n' "$_pf_c"; fi
   done
+  aionas_policy_prompts 2>/dev/null | awk -F '\t' 'n < 16 { n++; print "prompt\t" $1 "\t" $2 "\t" $4 }'
   _pf_s=$(aionas_insight_suppressed)
   printf 'suppress\t%s\n' "${_pf_s:--}"
   # What's new (AIO-1150): the items of this version from the CHANGELOG, when

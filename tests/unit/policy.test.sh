@@ -253,4 +253,49 @@ test_policy_age() {
   t_eq 90 "$(AIONAS_NOW=$((T0 + 90)); aionas_policy_age)"
 }
 
+# --- AIO-1169: savings prompts in the policy cache (ids and versions only) ---
+
+sync_prompts() { t_enroll; export FAKE_CURL_STATUS=200 FAKE_CURL_BODY="$FIX/policy-prompts.json"; t_rc 0 aionas_policy_sync; }
+
+test_prompt_entries_are_cached_one_per_section_without_text() {
+  sync_prompts
+  local c; c=$(cat "$(aionas_savings_dir)/policy.cache")
+  t_contains "$c" "$(printf 'Q\tstart_context\tstart_context.analyze\ts\t3')"
+  t_contains "$c" "$(printf 'Q\tmethods\tmethods.optimize\tn\t2')"
+  t_lacks "$c" methods.second "a second entry for a section"
+  t_lacks "$c" "../etc" "a prompt id with a path in it"
+  t_lacks "$c" bad.version "a malformed version"
+  t_lacks "$c" no.section "an entry without a section"
+  t_eq 2 "$(grep -c '^Q' "$(aionas_savings_dir)/policy.cache")"
+  t_eq "$(printf 'start_context\tstart_context.analyze\ts\t3\nmethods\tmethods.optimize\tn\t2')" "$(aionas_policy_prompts)"
+  t_eq "$(printf 'n\t2')" "$(aionas_policy_prompt methods.optimize)"
+  t_rc 1 aionas_policy_prompt methods.second
+}
+
+test_prompts_need_the_savings_prompts_capability() {
+  t_enroll
+  sed 's/, "savings_prompts"//' "$FIX/policy-prompts.json" >"$HOME/p.json"
+  export FAKE_CURL_STATUS=200 FAKE_CURL_BODY="$HOME/p.json"
+  t_rc 0 aionas_policy_sync
+  t_eq "" "$(aionas_policy_prompts)"
+  t_rc 1 aionas_policy_prompts
+  t_rc 1 aionas_policy_prompt start_context.analyze
+}
+
+test_prompts_need_a_gateway_and_an_alias() {
+  sync_prompts
+  rm -f "$HOME/.aionas/agent/enrollment.json"
+  t_rc 1 aionas_policy_prompts
+  t_enroll
+  t_rc 0 aionas_policy_prompts >/dev/null
+  t_unenroll
+  t_rc 1 aionas_policy_prompts
+}
+
+test_an_old_gateway_answer_has_no_prompt_rows() {
+  sync_ok
+  t_eq 0 "$(grep -c '^Q' "$(aionas_savings_dir)/policy.cache")"
+  t_rc 1 aionas_policy_prompts
+}
+
 t_main "$@"

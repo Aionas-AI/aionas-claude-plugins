@@ -7,7 +7,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { EN, HE } from '../hooks/panel-strings.ts'
-import { ASK_INPUT_ROWS, chatActions, fill, fmtTokens, parseInsights, parsePanelFacts } from '../hooks/panel.tsx'
+import { ASK_INPUT_ROWS, chatActions, fill, fmtTokens, parseInsights, parsePanelFacts, promptFor, promptText } from '../hooks/panel.tsx'
 
 const T0 = 1796724000 // 2026-12-08T10:00:00Z; the fixture's clock is UTC+2
 const PANE = {
@@ -41,7 +41,15 @@ const THREE = insights([
 
 type World = {
   methods: Record<string, M>
-  caps: { support: 0 | 1; insights: 0 | 1 }
+  caps: { support: 0 | 1; insights: 0 | 1; prompts: 0 | 1 }
+  // AIO-1169: the facts' prompt lines (section, prompt id, version)
+  prompts: string[][]
+  useReply: string
+  useCode: number
+  openCode: number
+  fillOk: boolean
+  copies: string[]
+  fills: string[]
   insights: string | undefined
   savings: string | undefined
   handoff: string
@@ -67,7 +75,14 @@ function world(on: On): World {
   for (const id of ORDER) methods[id] = { state: 'on', active: 1, so: 1, released: 0, until: 0 }
   const w: World = {
     methods,
-    caps: { support: 1, insights: 1 },
+    caps: { support: 1, insights: 1, prompts: 0 },
+    prompts: [],
+    useReply: '',
+    useCode: 0,
+    openCode: 0,
+    fillOk: true,
+    copies: [],
+    fills: [],
     insights: undefined,
     savings: ['savings', 'api_value', '5.1', '1472.25', '42000000', '1894400000', '2026-10-21', '-', '-', '40', String(T0)].join('\t'),
     handoff: 'handoff\t-\t0\t0\t0\t0',
@@ -108,7 +123,14 @@ function world(on: On): World {
     w.toasts.push(String(e.text))
     return { value: undefined }
   })
-  on('ui.copy', () => ({ value: undefined }) as never)
+  on('ui.copy', ($, e) => {
+    w.copies.push(String((e as { text: string }).text))
+    return { value: undefined } as never
+  })
+  on('prompt.fill', ($, e) => {
+    w.fills.push(String((e as { text: string }).text))
+    return { isFilled: w.fillOk } as never
+  })
   on('command.run', ($, e) => {
     w.commands.push(e.command)
     return { text: '' } as never
@@ -131,6 +153,8 @@ function world(on: On): World {
       stdout =
         '{"plugin_version":"0.8.0","claude_code_version":"2.1.330","surface":"desktop","plan_route":"claude_subscription","methods":{"handoff":"on"},"band_state":"active","chat_tokens":211000,"saving_tokens":1894400000,"policy_synced_at":"2026-12-08T10:00:00Z","pending_update":null,"sent_at":"2026-12-08T10:00:00Z"}'
     else if (a.includes('aionas-support-note.sh send')) stdout = w.noteReply
+    else if (a.includes('commands/aionas-prompt-use.sh')) return { value: { exitCode: w.useCode, stdout: w.useReply, stderr: '' } } as never
+    else if (a.includes('handoff-wake.sh open-app')) return { value: { exitCode: w.openCode, stdout: '', stderr: '' } } as never
     else if (a.includes('aionas-bypass.sh --end')) stdout = 'subagent_sonnet is back on for you on this computer, from now (new and running sessions).'
     else if (a.includes('aionas-bypass.sh')) stdout = 'done'
     return { value: { exitCode: 0, stdout, stderr: '' } } as never
@@ -151,7 +175,9 @@ function facts(w: World): string {
     lines.push(['method', id, m.state, m.active, m.so, m.released, m.until, 0, 0].join('\t'))
   }
   lines.push('window\t-\t0\t-', 'compact_at\t200000\t55', w.handoff, `synced\t${T0}`, 'gateway_host\tgw.example.test', `lang\t${w.lang}`, `seen\t${w.seen}`, `update\t${w.update}`)
-  lines.push(`cap\tsupport_note\t${w.caps.support}`, `cap\tsavings_insights\t${w.caps.insights}`, `suppress\t${w.suppress}`)
+  lines.push(`cap\tsupport_note\t${w.caps.support}`, `cap\tsavings_insights\t${w.caps.insights}`, `cap\tsavings_prompts\t${w.caps.prompts}`)
+  for (const p of w.prompts) lines.push(['prompt', ...p].join('\t'))
+  lines.push(`suppress\t${w.suppress}`)
   if (w.insights !== undefined) lines.push(`insights\t${w.insights}`)
   return lines.join('\n')
 }
@@ -669,6 +695,175 @@ describe('Send a note to support (W34-10)', () => {
     await ui.input({ key: 'p-note-input', text: '   ' })
     expect(w.argv.some(a => a.join(' ').includes('aionas-support-note.sh send'))).toBe(false)
     expect(await texts(ui)).toContain(EN.noteInvalid)
+    await ui.unmount()
+  })
+})
+
+// AIO-1169 (AIO-1160 folded in, wave 34.1): the "Context at the start of every
+// chat" card and the Optimize actions. The gateway is faked: the facts list
+// what its policy answer listed (ids and versions only), and the use script
+// answers what POST /enroll/v1/savings/prompts/{id}/use would. The text below
+// is fake test text: the plugin holds no prompt text of its own.
+const FAKE_TEXT = 'FAKE-GATEWAY-TEXT-1169 line one\nline two & more?'
+const useOk = (id: string, text = FAKE_TEXT) => `ok\n${JSON.stringify({ prompt_id: id, version: '3', text, recorded: true })}`
+const optKeys = async (ui: { findAll: (q: { type: string }) => Promise<{ key: string | undefined }[]> }) =>
+  (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => k.startsWith('p-opt-')).sort()
+const useCalls = (w: World) => w.argv.filter(a => a.join(' ').includes('commands/aionas-prompt-use.sh'))
+
+describe('Optimize and the start-of-chat card (AIO-1169)', () => {
+  test('pure: no savings_prompts, no entries; one entry per known section, first wins', () => {
+    const lines = ['prompt\tstart_context\tctx.start\t3', 'prompt\tmethods\tm.opt\t1', 'prompt\tmethods\tm.other\t2', 'prompt\task\ta.x\t1', 'prompt\tfor_you\t../x\t1']
+    const off = parsePanelFacts([`cap\tsavings_prompts\t0`, ...lines].join('\n'))
+    expect(off.prompts).toEqual([])
+    const on_ = parsePanelFacts([`cap\tsavings_prompts\t1`, ...lines].join('\n'))
+    expect(on_.prompts).toEqual([
+      { section: 'start_context', id: 'ctx.start', version: '3' },
+      { section: 'methods', id: 'm.opt', version: '1' },
+    ])
+    expect(promptFor(on_, 'methods', 'desktop')?.id).toBe('m.opt')
+    expect(promptFor(on_, 'methods', 'vscode')).toBeUndefined()
+    expect(promptFor(on_, 'this_chat', 'terminal')).toBeUndefined()
+    expect(promptText(JSON.stringify({ prompt_id: 'm.opt', text: 'x' }), 'm.opt')).toBe('x')
+    expect(promptText(JSON.stringify({ prompt_id: 'other', text: 'x' }), 'm.opt')).toBeUndefined()
+    expect(promptText(JSON.stringify({ prompt_id: 'm.opt', text: '' }), 'm.opt')).toBeUndefined()
+    expect(promptText('not json', 'm.opt')).toBeUndefined()
+  })
+
+  test('no savings_prompts capability: no card and no Optimize, even with entries', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 0
+    w.prompts = [['start_context', 'ctx.start', '3'], ['methods', 'm.opt', '1']]
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await optKeys(ui)).toEqual([])
+    expect(await ui.find({ key: 'p-start' })).toBeUndefined()
+    expect(await texts(ui)).not.toContain(EN.startTitle)
+    await ui.unmount()
+  })
+
+  test('capability but no entry (or no gateway: the facts list none): no card and no Optimize', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await optKeys(ui)).toEqual([])
+    expect(await texts(ui)).not.toContain(EN.startTitle)
+    await ui.unmount()
+  })
+
+  test('exactly one Optimize per section with an entry, none elsewhere; the card with its entry', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.insights = THREE
+    w.prompts = [['start_context', 'ctx.start', '3'], ['methods', 'm.opt', '1'], ['for_you', 'r.opt', '2'], ['unknown_part', 'u.x', '1']]
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await optKeys(ui)).toEqual(['p-opt-for_you', 'p-opt-methods', 'p-opt-start_context'])
+    const all = await texts(ui)
+    expect(all).toContain(EN.startTitle)
+    expect(all).toContain(EN.startWhy)
+    expect(all).not.toContain(FAKE_TEXT)
+    expect(useCalls(w).length).toBe(0)
+    await ui.unmount()
+  })
+
+  test('the Optimize actions are drawn only in the desktop app and the terminal', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.prompts = [['start_context', 'ctx.start', '3'], ['methods', 'm.opt', '1']]
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'vscode' } as never)
+    expect(await optKeys(ui)).toEqual([])
+    await ui.unmount()
+  })
+
+  test('Desktop: one use call, then a new chat with the gateway text in this folder', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.prompts = [['start_context', 'ctx.start', '3']]
+    w.useReply = useOk('ctx.start')
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'p-opt-start_context' })
+    const calls = useCalls(w)
+    expect(calls.length).toBe(1)
+    const args = (calls[0] ?? []).slice(-3)
+    expect(args.slice(0, 2)).toEqual(['ctx.start', 'desktop'])
+    expect(/^[A-Za-z0-9_-]{8,64}$/.test(args[2] ?? '')).toBe(true)
+    const open = w.argv.find(a => a.join(' ').includes('handoff-wake.sh open-app'))
+    expect(open?.[open.length - 1]).toBe(`claude://code/new?q=${encodeURIComponent(FAKE_TEXT)}&folder=${encodeURIComponent('/work/repo')}`)
+    expect(w.toasts).toContain(EN.optimizeOpened)
+    expect(w.copies).toEqual([])
+    await ui.unmount()
+  })
+
+  test('Desktop: the app link fails, so the text is copied and a toast says so', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.prompts = [['methods', 'm.opt', '1']]
+    w.useReply = useOk('m.opt')
+    w.openCode = 1
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'p-opt-methods' })
+    expect(w.copies).toEqual([FAKE_TEXT])
+    expect(w.toasts).toContain(EN.optimizeCopied)
+    await ui.unmount()
+  })
+
+  test('Terminal: /clear, then the text goes in the prompt box', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.prompts = [['this_chat', 'c.opt', '1']]
+    w.useReply = useOk('c.opt')
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'p-opt-this_chat' })
+    expect((useCalls(w)[0] ?? []).slice(-3, -1)).toEqual(['c.opt', 'terminal'])
+    expect(w.commands).toContain('clear')
+    expect(w.fills).toEqual([FAKE_TEXT])
+    expect(w.argv.some(a => a.join(' ').includes('open-app'))).toBe(false)
+    await ui.unmount()
+  })
+
+  test('a failed POST shows a short error and opens nothing; pressing again reuses the event_uid', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.prompts = [['start_context', 'ctx.start', '3']]
+    w.useReply = 'error\t503'
+    w.useCode = 1
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'p-opt-start_context' })
+    expect(await texts(ui)).toContain(fill(EN.optimizeFailed, { code: '503' }))
+    expect(w.commands).not.toContain('clear')
+    expect(w.fills).toEqual([])
+    expect(w.copies).toEqual([])
+    w.useReply = useOk('ctx.start')
+    w.useCode = 0
+    await ui.press({ key: 'p-opt-start_context' })
+    const calls = useCalls(w)
+    expect(calls.length).toBe(2)
+    expect(calls[1]?.[calls[1].length - 1]).toBe(calls[0]?.[calls[0].length - 1])
+    expect(w.fills).toEqual([FAKE_TEXT])
+    // a new press after the success is a new use: a new event_uid
+    await ui.press({ key: 'p-opt-start_context' })
+    const third = useCalls(w)[2]
+    expect(third?.[third.length - 1]).not.toBe(calls[0]?.[calls[0].length - 1])
+    await ui.unmount()
+  })
+
+  test('an answer for another prompt (or without text) opens nothing', async ($, on) => {
+    const w = world(on)
+    w.caps.prompts = 1
+    w.prompts = [['methods', 'm.opt', '1']]
+    w.useReply = useOk('other.prompt')
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'p-opt-methods' })
+    expect(w.argv.some(a => a.join(' ').includes('open-app'))).toBe(false)
+    expect(w.copies).toEqual([])
+    expect(await texts(ui)).toContain(fill(EN.optimizeFailed, { code: '000' }))
     await ui.unmount()
   })
 })

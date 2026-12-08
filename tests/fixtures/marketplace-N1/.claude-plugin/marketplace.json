@@ -3,6 +3,6 @@
   "owner": { "name": "Aionas" },
   "plugins": [
     { "name": "other-plugin", "source": "./plugins/other-plugin", "version": "9.9.9" },
-    { "name": "aionas-savings", "source": "./plugins/aionas-savings", "version": "0.8.3", "category": "productivity" }
+    { "name": "aionas-savings", "source": "./plugins/aionas-savings", "version": "0.8.4", "category": "productivity" }
   ]
 }

@@ -16,7 +16,7 @@ seed() {
   "effortLevel": "high",
   "extraKnownMarketplaces": {
     "aionas": {
-      "source": {"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.2"},
+      "source": {"source": "github", "repo": "Aionas-AI/aionas-claude-plugins", "ref": "aionas-savings-v0.8.3"},
       "autoUpdate": true
     },
     "other": {"source": {"source": "github", "repo": "x/y"}}
@@ -45,7 +45,7 @@ test_autoupdate_flip_touches_only_that_scalar() {
   t_eq b "$(aionas_json_flatten "$(S)" | aionas_json_type extraKnownMarketplaces.aionas.autoUpdate)"
   after=$(aionas_json_flatten "$(S)" | grep -v 'autoUpdate')
   t_eq "$before" "$after" "anything but autoUpdate changed"
-  t_contains "$(cat "$(S)")" '"ref": "aionas-savings-v0.8.2"' "source block not byte for byte"
+  t_contains "$(cat "$(S)")" '"ref": "aionas-savings-v0.8.3"' "source block not byte for byte"
   t_rc 10 aionas_settings_edit "$(S)" set-raw false extraKnownMarketplaces aionas autoUpdate
 }
 

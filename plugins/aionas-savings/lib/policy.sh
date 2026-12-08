@@ -165,6 +165,31 @@ aionas_policy_has_capability() {
   awk -F '\t' -v c="$1" '$1 == "C" && $2 == c { f = 1; exit } END { exit f ? 0 : 1 }' "$(aionas_savings_dir)/policy.cache" 2>/dev/null
 }
 
+# --- Savings prompts (AIO-1169, wave 34.1) ------------------------------------
+# The gateway keeps every "how to act" prompt in its savings catalog; its
+# policy answer lists only {prompt_id, version, section} (Q rows) and the
+# capability savings_prompts, never the text. The plugin has no prompt of its
+# own (Tal 2026-12-08): no gateway, no capability or no entry, no prompt.
+
+# aionas_policy_prompts: print "<section> <prompt_id> <s|n> <version>" (tab
+# separated) for each prompt the gateway serves this person now. Prints nothing
+# (exit 1) when the computer is not enrolled, has no valid gateway, or the last
+# good answer did not list savings_prompts. Reads the current cache, never a
+# session's pin: it is about the gateway now.
+aionas_policy_prompts() {
+  aionas_enroll_has_alias || return 1
+  aionas_enroll_gateway >/dev/null 2>&1 || return 1
+  aionas_policy_has_capability savings_prompts || return 1
+  awk -F '\t' '$1 == "Q" && NF == 5 { print $2 "\t" $3 "\t" $4 "\t" $5 }' "$(aionas_savings_dir)/policy.cache" 2>/dev/null
+}
+
+# aionas_policy_prompt PROMPT_ID: print "<s|n> <version>" (tab separated) of
+# that prompt, from aionas_policy_prompts. Exit 1 when it is not served.
+aionas_policy_prompt() {
+  case "${1:-}" in '' | *[!a-z0-9_.-]*) return 2 ;; esac
+  aionas_policy_prompts | awk -F '\t' -v id="$1" '$2 == id { print $3 "\t" $4; f = 1; exit } END { exit f ? 0 : 1 }'
+}
+
 # --- Rollout switches (AIO-1151, W34-14, W34-15) ------------------------------
 # The four behaviors that change something on the computer. Each follows the
 # gateway's answer for this person (W34-15: on by default for new organizations,

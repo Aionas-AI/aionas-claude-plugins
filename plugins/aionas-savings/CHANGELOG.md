@@ -2,6 +2,11 @@
 
 Each release is the git tag `aionas-savings-vX.Y.Z`. With auto-update on, Claude Code picks a release up from the marketplace; it applies from the next session.
 
+## 0.8.3 (2026-12-08)
+
+- **"Context at the start of every chat" and an Optimize action in the side panel** (AIO‑1169, AIO‑1160): when your organization's gateway offers a "how to act" prompt for a part of the panel, that part shows one Optimize action, and the start-of-chat card shows "Analyze in a new chat". Pressing it asks the gateway for the prompt and opens it: on Claude Desktop in a new chat in the same folder (if that cannot open, the prompt is copied for you to paste), in the terminal after `/clear`, in the prompt box for you to send. The prompts live only on the gateway, so they improve without a plugin release; the plugin has no prompt of its own, and with no gateway, or a gateway that does not offer one, neither the card nor any Optimize action is shown. If the gateway cannot be reached, a short error says so and nothing opens; pressing again retries the same use, which counts once.
+- **What leaves the computer:** new, only to the gateway the computer is enrolled with and only when its policy lists the `savings_prompts` capability: `POST /enroll/v1/savings/prompts/{prompt_id}/use` with exactly four fields, a random id made on the computer for the press, the prompt version, the surface (`desktop` or `terminal`) and the plugin version. Never the folder, a file name, the chat or any prompt text. Nothing else changes.
+
 ## 0.8.2 (2026-12-08)
 
 - **On Claude Desktop the band now shows the 5-hour figure and your seat.** The 5-hour reading is taken when the session starts (Desktop sessions were skipped before) and the band redraws as soon as it arrives. The seat reading no longer gets cut short on a slow Windows start: the plugin keeps what the Claude sign-in says first and only then runs the longer scan, and the band shows the seat in the narrow Desktop layout too. When a failed post or a missing seat happens, the plugin counts it on the computer only (never sent) so support can see it.

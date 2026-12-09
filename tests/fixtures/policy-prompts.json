@@ -1,0 +1,18 @@
+{
+  "methods": [
+    {"method_id": "handoff", "state": "on", "required": false, "self_override_allowed": true, "self_release_allowed": true, "source_scope": "default", "released": false, "params": {"threshold_tokens": 200000}},
+    {"method_id": "effort_default", "state": "off", "required": false, "self_override_allowed": true, "self_release_allowed": true, "source_scope": "org", "released": false}
+  ],
+  "overrides": [],
+  "capabilities": ["counters_client", "requests_client", "limit_guard", "session_git_events", "plugin_rollout", "health_report", "support_note", "savings_insights", "override_repository", "savings_prompts"],
+  "prompts": [
+    {"prompt_id": "start_context.analyze", "version": "3", "section": "start_context"},
+    {"prompt_id": "methods.optimize", "version": 2, "section": "methods"},
+    {"prompt_id": "methods.second", "version": "1", "section": "methods"},
+    {"prompt_id": "../etc", "version": "1", "section": "this_chat"},
+    {"prompt_id": "bad.version", "version": "1 2", "section": "for_you"},
+    {"prompt_id": "no.section", "version": "1"}
+  ],
+  "rollout": {"settings_fix": true, "leftover_cleanup": false, "cursor_wrapper_removal": true, "auto_update_off": false},
+  "me": {"display_name": "Test Person", "org_name": "Test Org", "role": "member", "computer_name": "test-mbp"}
+}

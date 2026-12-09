@@ -1,11 +1,12 @@
 {
   "name": "aionas-savings",
-  "version": "0.7.0",
+  "version": "0.8.3",
   "description": "Aionas savings methods for Claude Code: your organization's savings policy, applied on this computer. Only numbers and names leave the computer.",
   "author": {
     "name": "Aionas"
   },
   "homepage": "https://github.com/Aionas-AI/aionas-claude-plugins",
   "repository": "https://github.com/Aionas-AI/aionas-claude-plugins",
-  "keywords": ["aionas", "savings", "cost", "tokens"]
+  "keywords": ["aionas", "savings", "cost", "tokens"],
+  "types": "./types/index.d.ts"
 }

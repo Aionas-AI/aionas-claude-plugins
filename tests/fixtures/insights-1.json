@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "lang": "en",
+  "as_of": "2026-12-08T06:00:00Z",
+  "window": {"from": "2026-12-01", "to": "2026-12-07", "days": 7},
+  "billing": "subscription",
+  "route": "otel",
+  "coverage": {"days_with_data": 3, "sessions": 4, "enough": false, "truncated": false},
+  "facts": {"long_chat_days": null, "compactions": null, "turns_total": 61},
+  "recommendations": [
+    {
+      "id": "first_week",
+      "kind": "first_week",
+      "template_id": "first_week.v1",
+      "title": "Your first week with Aionas",
+      "body": "The methods on this computer start working as you use Claude Code. Your saving shows on the band once there is a week of data.",
+      "params": {},
+      "gain": {"unit": "tokens_per_week", "value": null, "basis": "estimated"},
+      "action": null,
+      "facts": {},
+      "rank": 1,
+      "future_field": {"ignored": true}
+    }
+  ]
+}

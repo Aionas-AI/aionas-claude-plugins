@@ -20,8 +20,17 @@
 #       window <xhigh|max|-> <until|0> <session_grant|->
 #       compact_at <tokens> <idle_minutes>
 #       gateway_host <host|->
+#       observe <tokens used today on this computer|->            (wave 34, P1a)
+#       seat <pro|max|max_5x|max_20x|team_standard|team_premium|enterprise|->
+#       usage5h <5-hour window whole pct|-> <reset epoch|0>
+#       whatsnew <running version|-> <previous version in the plugin cache|->
+#       update <latest version|-> <none|available|installed|failed> <button 0|1>
 #                                me and savings come from the last policy answer
 #                                and are left out when it has no such block.
+#   aionas-bypass.sh --band --add-tokens N
+#                                the same, after adding N tokens (the turns the
+#                                mod saw end since its last read) to today's
+#                                figure, kept on this computer only.
 #   aionas-bypass.sh --end <method>
 #                                end my bypass of <method> on this computer at
 #                                once (the band's chip), with no network call and
@@ -71,7 +80,9 @@ if [ "${1:-}" = --list ]; then
 fi
 
 if [ "${1:-}" = --band ]; then
-  aionas_band "$SID"
+  add=""
+  [ "${2:-}" = --add-tokens ] && add=${3:-}
+  aionas_band "$SID" "$add"
   exit 0
 fi
 
@@ -134,7 +145,11 @@ why=""
 dir=$(aionas_savings_dir)
 aionas_mkdir "$dir" || { echo "Could not write $dir."; exit 1; }
 body="$dir/.bypass.body.$$"
-aionas_override_body "$method" "$secs" "$reason" >"$body"
+# AIO-1147: the bare name of the repository the session runs in
+# (AIONAS_SESSION_CWD, from the mod's $.session.cwd()); sent only to a gateway
+# that lists override_repository, never the folder itself.
+repo=$(aionas_override_repository "${AIONAS_SESSION_CWD:-}" 2>/dev/null) || repo=""
+aionas_override_body "$method" "$secs" "$reason" "" "$repo" >"$body"
 allowed=0
 aionas_policy_self_override_allowed "$method" "$SID" && allowed=1
 

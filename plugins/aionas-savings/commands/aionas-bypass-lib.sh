@@ -84,13 +84,61 @@ aionas_cmd_reason() {
     }'
 }
 
-# aionas_override_body METHOD SECONDS REASON [EFFORT]: the request body of
-# POST /enroll/v1/savings/overrides.
+# aionas_override_body METHOD SECONDS REASON [EFFORT] [REPOSITORY]: the
+# request body of POST /enroll/v1/savings/overrides. REPOSITORY (AIO-1147,
+# wave 34) is the bare name of the repository the method was turned off in; it
+# goes in the body only when the gateway lists the capability
+# override_repository (an older gateway's strict decoder answers 400 to an
+# unknown field) and only as a bare name (^[A-Za-z0-9._-]{1,100}$, never a URL
+# or a path). A queued body keeps it; the flush strips it when the capability
+# is gone by then.
 aionas_override_body() {
   printf '{"method_id":"%s","duration_seconds":%s' "$1" "$2"
   [ -n "${4:-}" ] && printf ',"params":{"effort":"%s"}' "$4"
   [ -n "$3" ] && printf ',"reason":%s' "$(aionas_json_escape "$3")"
+  if [ -n "${5:-}" ] && aionas_override_repo_ok "$5" && aionas_policy_has_capability override_repository; then
+    printf ',"repository":"%s"' "$5"
+  fi
   printf '}\n'
+}
+
+# aionas_override_repo_ok NAME: a bare repository name the gateway accepts.
+aionas_override_repo_ok() {
+  case "${1:-}" in '' | *[!A-Za-z0-9._-]*) return 1 ;; esac
+  [ ${#1} -le 100 ]
+}
+
+# aionas_override_repository DIR: print the bare name of the repository DIR is
+# in (exit 0), the derivation of hooks/git-event.sh: the origin remote (else
+# the first remote), its last path segment, ".git" stripped. Exit 1 (prints
+# nothing) outside a git working directory, without a remote, or when the name
+# has other characters. Only the bare name ever leaves this function.
+aionas_override_repository() {
+  [ -n "${1:-}" ] && [ -d "$1" ] || return 1
+  command -v git >/dev/null 2>&1 || return 1
+  _or_r=$(
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+    [ "$(git -C "$1" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || exit 1
+    _or_m=origin
+    git -C "$1" remote get-url origin >/dev/null 2>&1 || _or_m=$(git -C "$1" remote 2>/dev/null | head -n 1)
+    [ -n "$_or_m" ] || exit 1
+    git -C "$1" remote get-url "$_or_m" 2>/dev/null
+  ) || return 1
+  _or_r=${_or_r%/}
+  _or_r=${_or_r##*/}
+  _or_r=${_or_r##*:}
+  _or_r=${_or_r%.git}
+  aionas_override_repo_ok "$_or_r" || return 1
+  printf '%s\n' "$_or_r"
+}
+
+# aionas_override_strip_repository FILE: take "repository" out of a queued
+# body. Exit 0 when FILE holds none afterwards.
+aionas_override_strip_repository() {
+  grep -q '"repository"' "$1" 2>/dev/null || return 0
+  _os_t=$(sed 's/,"repository":"[A-Za-z0-9._-]*"//' "$1") || return 1
+  printf '%s\n' "$_os_t" | aionas_write_atomic "$1" || return 1
+  ! grep -q '"repository"' "$1"
 }
 
 # aionas_override_post BODY_FILE: send it once (3 s connect, 5 s total).
@@ -143,6 +191,12 @@ aionas_override_flush_pending() {
   for _of_f in $(ls -1 "$_of_dir" 2>/dev/null | grep '\.json$' | sort -n); do
     [ "$_of_n" -lt "${1:-3}" ] || break
     _of_n=$((_of_n + 1))
+    # A body queued with "repository" while the gateway listed
+    # override_repository: without the capability now, the field goes (an
+    # older gateway would answer 400 and the override would be dropped).
+    if ! aionas_policy_has_capability override_repository; then
+      aionas_override_strip_repository "$_of_dir/$_of_f" || break
+    fi
     _of_r=$(aionas_override_post "$_of_dir/$_of_f")
     _of_rc=$?
     set -- "${1:-3}" $_of_r
@@ -404,9 +458,132 @@ aionas_band_handoff() {
     }' "$_bh_dir/$1.state"
 }
 
-# aionas_band SESSION_ID: everything the band draws (mod spec §5, --band),
-# tab separated, numbers and names only. Leads with "clock <now> <utc offset
-# seconds>" so the band shows local times the way this computer does.
+# --- Wave 34 (lane P1a, AIO-1150, AIO-1146): the observe-only band, the
+# seat, the 5-hour figure, What's new and the update marker. Local files only;
+# numbers, versions and closed-set names.
+
+# Tokens used today (W34-6, W34-14): summed on this computer from what Claude
+# Code gives the mod per turn (the mod passes the turns' totals with
+# --band --add-tokens N); one "<local day> <tokens>" row per add, kept for
+# the local day only. Never sent anywhere.
+AIONAS_BAND_TOKENS_MAX=1000000000000
+
+# aionas_band_local_day: the local calendar day as a day number (UTC offset
+# applied), so the figure starts over at local midnight.
+aionas_band_local_day() {
+  awk -v t="$(aionas_now)" -v off="$(aionas_band_tz_offset)" 'BEGIN { printf "%d\n", int((t + off) / 86400) }' </dev/null
+}
+
+# aionas_band_observe [ADD]: add ADD tokens to today's figure (a positive
+# whole number, else nothing is added), then "observe <tokens today|->": "-"
+# when nothing was counted today (F10: not measured, never 0).
+aionas_band_observe() {
+  _bo_dir="$(aionas_savings_dir)/band"
+  _bo_f="$_bo_dir/tokens-today.tsv"
+  _bo_day=$(aionas_band_local_day)
+  if aionas_is_uint "${1:-}" && [ "$1" -gt 0 ] && [ "$1" -le "$AIONAS_BAND_TOKENS_MAX" ] && aionas_mkdir "$_bo_dir"; then
+    (umask 077 && printf '%s\t%s\n' "$_bo_day" "$1" >>"$_bo_f") 2>/dev/null
+  fi
+  _bo_sum=-
+  if [ -f "$_bo_f" ]; then
+    _bo_sum=$(awk -F '\t' -v d="$_bo_day" '
+      NF == 2 && $1 == d && $2 ~ /^[0-9]+$/ { s += $2 }
+      $1 != d { old = 1 }
+      END { printf "%s\n", (s > 0) ? sprintf("%.0f", s) : "-"; exit old ? 3 : 0 }' "$_bo_f")
+    # Rows of an earlier day go (under a lock; a row added meanwhile waits
+    # for the next read).
+    if [ $? -eq 3 ] && aionas_lock_try band-tokens 10; then
+      awk -F '\t' -v d="$_bo_day" 'NF == 2 && $1 == d' "$_bo_f" | aionas_write_atomic "$_bo_f"
+      aionas_lock_release band-tokens
+    fi
+  fi
+  printf 'observe\t%s\n' "$_bo_sum"
+}
+
+# aionas_band_seat: "seat <plan|->", the Claude seat on this computer: what the
+# one install's plan collector scan found (seat.last, kept at session start by
+# hooks/plan-report.sh), else the first field of plan-report.last, else read
+# straight from the Claude login file (~/.claude.json, oauthAccount), which is
+# there on a Claude Desktop only computer whether or not a report went out;
+# "-" when neither tells (never invented, F10).
+aionas_band_seat() {
+  _bs=$(sed -n '1p' "$(aionas_savings_dir)/seat.last" 2>/dev/null)
+  _bs=${_bs%%|*}
+  case "$_bs" in
+    pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
+    *) _bs=$(sed -n '1p' "$(aionas_savings_dir)/plan-report.last" 2>/dev/null); _bs=${_bs%%|*} ;;
+  esac
+  case "$_bs" in
+    pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
+    *)
+      _bs=
+      if . "$AIONAS_LIB/claude-account.sh" 2>/dev/null; then _bs=$(aionas_claude_plan_local 2>/dev/null); fi
+      case "$_bs" in
+        pro | max | max_5x | max_20x | team_standard | team_premium | enterprise) ;;
+        *) _bs=- ;;
+      esac ;;
+  esac
+  printf 'seat\t%s\n' "$_bs"
+}
+
+# aionas_band_mod5h_file: where hooks/usage.tsx's five-hour reading is kept
+# locally ("<pct>|<reset>|<at>", the tap file's shape), by
+# commands/aionas-usage-post.sh, whatever the gateway can take.
+aionas_band_mod5h_file() { echo "$(aionas_savings_dir)/usage/mod5h.last"; }
+
+# aionas_band_usage5h: "usage5h <whole pct|-> <reset epoch|0>", the 5-hour
+# window: the freshest of the status-line tap's last reading (the limit guard's
+# own reader, lib/limit-guard.sh; no status line on Claude Desktop) and the
+# mod's own local reading; a window already over is not shown.
+aionas_band_usage5h() {
+  _bu=""
+  _bu_at=0
+  if . "$AIONAS_LIB/limit-guard.sh" 2>/dev/null; then
+    _bu_now=$(aionas_now)
+    for _bu_f in "$(aionas_lg_five_file)" "$(aionas_band_mod5h_file)"; do
+      _bu_r=$(aionas_lg_read "$_bu_f" "$AIONAS_LG_FIVE_SPAN" "$_bu_now") || continue
+      _bu_t=$(awk -F '|' 'NR == 1 { print $3 + 0 }' "$_bu_f" 2>/dev/null)
+      aionas_is_uint "$_bu_t" || _bu_t=0
+      if [ -z "$_bu" ] || [ "$_bu_t" -gt "$_bu_at" ]; then _bu=$_bu_r _bu_at=$_bu_t; fi
+    done
+  fi
+  case "$_bu" in
+    *" "*) printf 'usage5h\t%s\t%s\n' "${_bu% *}" "${_bu#* }" ;;
+    *) printf 'usage5h\t-\t0\n' ;;
+  esac
+}
+
+# aionas_whatsnew_seen: the version whose What's-new card was seen, kept in a
+# small file (the engine's own state lasts one session only); "-" when none.
+aionas_whatsnew_seen() {
+  _ws=$(sed -n '1p' "$(aionas_savings_dir)/whatsnew.seen" 2>/dev/null)
+  printf '%s\n' "$_ws" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+.0-9A-Za-z]*)?$' && [ ${#_ws} -le 32 ] || _ws=-
+  printf '%s' "$_ws"
+}
+
+# aionas_whatsnew_set_seen VERSION: remember it (exit 2 for a non-version).
+aionas_whatsnew_set_seen() {
+  printf '%s\n' "${1:-}" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+.0-9A-Za-z]*)?$' && [ ${#1} -le 32 ] || return 2
+  aionas_mkdir "$(aionas_savings_dir)" || return 1
+  printf '%s\n' "$1" | aionas_write_atomic "$(aionas_savings_dir)/whatsnew.seen"
+}
+
+# aionas_band_release: "whatsnew <running version|-> <previous version|-> <seen version|->"
+# (the mod shows What's new once per new version; a first install has no
+# previous version, lib/update.sh) and the update marker's
+# "update <latest|-> <state> <button 0|1>".
+aionas_band_release() {
+  . "$AIONAS_LIB/update.sh" 2>/dev/null || return 0
+  _br_v=$(aionas_plugin_version)
+  printf '%s\n' "$_br_v" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' || _br_v=-
+  printf 'whatsnew\t%s\t%s\t%s\n' "$_br_v" "$(aionas_update_prev_version)" "$(aionas_whatsnew_seen)"
+  aionas_update_state
+}
+
+# aionas_band SESSION_ID [ADD_TOKENS]: everything the band draws (mod spec §5,
+# --band), tab separated, numbers and names only. Leads with "clock <now>
+# <utc offset seconds>" so the band shows local times the way this computer
+# does.
 aionas_band() {
   aionas_enroll_has_alias || return 0
   aionas_bypass_apply_ends "$1" >/dev/null 2>&1
@@ -415,6 +592,10 @@ aionas_band() {
   aionas_band_methods "$1"
   aionas_band_handoff "$1"
   printf 'gateway_host\t%s\n' "$(aionas_band_gateway_host)"
+  aionas_band_observe "${2:-}"
+  aionas_band_seat
+  aionas_band_usage5h
+  aionas_band_release
 }
 
 # aionas_request_add METHOD: remember a request sent (or queued) for approval,

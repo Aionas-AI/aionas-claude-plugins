@@ -160,4 +160,142 @@ test_required_method_never_bypassed() {
   t_ok aionas_policy_active cache_guard
 }
 
+# --- rollout switches (AIO-1151, W34-3, W34-14) -----------------------------
+# policy-w34.json: plugin_rollout listed; settings_fix and
+# cursor_wrapper_removal true, leftover_cleanup and auto_update_off false.
+sync_w34() { t_enroll; export AIONAS_NOW=$T0 FAKE_CURL_STATUS=200 FAKE_CURL_BODY="${1:-$FIX/policy-w34.json}"; t_rc 0 aionas_policy_sync; }
+w34_with() { # JQ-less rewrite of the fixture: sed EXPR -> a new file
+  local f; f=$(mktemp "$T_ROOT/pol.XXXXXX"); sed "$1" "$FIX/policy-w34.json" >"$f"; echo "$f"
+}
+switches_on() { local s o=""; for s in $AIONAS_ROLLOUT_SWITCHES; do aionas_policy_rollout_on "$s" && o="$o $s"; done; echo "${o# }"; }
+
+test_rollout_rows_in_the_cache() {
+  sync_w34
+  local c; c=$(cat "$(aionas_savings_dir)/policy.cache")
+  t_contains "$c" "$(printf 'R\tsettings_fix\t1')"
+  t_contains "$c" "$(printf 'R\tleftover_cleanup\t0')"
+  t_contains "$c" "$(printf 'R\tcursor_wrapper_removal\t1')"
+  t_contains "$c" "$(printf 'R\tauto_update_off\t0')"
+  t_contains "$c" "$(printf 'C\tplugin_rollout')"
+  t_lacks "$c" "Test Person" "the me block is not cached"
+}
+
+test_rollout_on_only_when_listed_true_and_fresh() {
+  sync_w34
+  t_eq "settings_fix cursor_wrapper_removal" "$(switches_on)"
+  t_rc 2 aionas_policy_rollout_on handoff
+  t_rc 2 aionas_policy_rollout_on ""
+  t_rc 2 aionas_policy_rollout_on "settings_fix x"
+}
+
+test_rollout_off_when_nothing_was_ever_fetched() {
+  t_enroll
+  t_eq "" "$(switches_on)"
+}
+
+test_rollout_off_on_an_old_gateway() {
+  # 0.33 policy: no plugin_rollout, no rollout (tests/fixtures/policy.json has neither)
+  sync_ok
+  t_eq "" "$(switches_on)"
+  # a gateway that sends rollout but does not list the capability: still off
+  sync_w34 "$(w34_with 's/"plugin_rollout", //')"
+  t_eq "" "$(switches_on)"
+}
+
+test_rollout_off_when_the_field_or_key_is_missing_or_not_boolean() {
+  sync_w34 "$(w34_with 's/"rollout": {[^}]*},//')"
+  t_eq "" "$(switches_on)" "rollout missing"
+  sync_w34 "$(w34_with 's/"settings_fix": true, //')"
+  t_eq "cursor_wrapper_removal" "$(switches_on)" "key missing"
+  sync_w34 "$(w34_with 's/"settings_fix": true/"settings_fix": "true"/; s/"cursor_wrapper_removal": true/"cursor_wrapper_removal": 1/')"
+  t_eq "" "$(switches_on)" "a string or a number is not true"
+  sync_w34 "$(w34_with 's/"settings_fix": true/"settings_fix": null/')"
+  t_not aionas_policy_rollout_on settings_fix
+}
+
+test_rollout_off_after_a_switch_is_turned_off_at_the_next_fetch() {
+  sync_w34
+  t_ok aionas_policy_rollout_on settings_fix
+  aionas_policy_pin s1
+  sync_w34 "$(w34_with 's/"settings_fix": true/"settings_fix": false/')"
+  t_not aionas_policy_rollout_on settings_fix "a session pin must not keep it on"
+}
+
+test_rollout_failed_fetch_keeps_last_good_then_stale_is_off() {
+  sync_w34
+  FAKE_CURL_EXIT=28 t_rc 1 aionas_policy_sync
+  FAKE_CURL_STATUS=503 t_rc 1 aionas_policy_sync
+  t_ok aionas_policy_rollout_on settings_fix "the last good answer counts"
+  AIONAS_NOW=$((T0 + 172800)) t_ok aionas_policy_rollout_on settings_fix "48 h is still fresh"
+  AIONAS_NOW=$((T0 + 172801)) t_not aionas_policy_rollout_on settings_fix "older than 48 h: off"
+  t_eq "" "$(AIONAS_NOW=$((T0 + 172801)); switches_on)"
+}
+
+test_rollout_off_with_a_fetch_time_in_the_future_or_malformed() {
+  sync_w34
+  local f; f="$(aionas_savings_dir)/policy.cache"
+  AIONAS_NOW=$((T0 - 301)) t_not aionas_policy_rollout_on settings_fix "fetched in the future"
+  AIONAS_NOW=$((T0 - 200)) t_ok aionas_policy_rollout_on settings_fix "a small clock skew"
+  sed 's/^F\t.*/F\tx/' "$f" >"$f.n" && mv "$f.n" "$f"
+  t_not aionas_policy_rollout_on settings_fix
+  t_rc 1 aionas_policy_age
+}
+
+test_rollout_off_when_not_enrolled() {
+  sync_w34
+  t_unenroll
+  t_eq "" "$(switches_on)"
+}
+
+test_policy_age() {
+  sync_w34
+  t_eq 0 "$(aionas_policy_age)"
+  t_eq 90 "$(AIONAS_NOW=$((T0 + 90)); aionas_policy_age)"
+}
+
+# --- AIO-1169: savings prompts in the policy cache (ids and versions only) ---
+
+sync_prompts() { t_enroll; export FAKE_CURL_STATUS=200 FAKE_CURL_BODY="$FIX/policy-prompts.json"; t_rc 0 aionas_policy_sync; }
+
+test_prompt_entries_are_cached_one_per_section_without_text() {
+  sync_prompts
+  local c; c=$(cat "$(aionas_savings_dir)/policy.cache")
+  t_contains "$c" "$(printf 'Q\tstart_context\tstart_context.analyze\ts\t3')"
+  t_contains "$c" "$(printf 'Q\tmethods\tmethods.optimize\tn\t2')"
+  t_lacks "$c" methods.second "a second entry for a section"
+  t_lacks "$c" "../etc" "a prompt id with a path in it"
+  t_lacks "$c" bad.version "a malformed version"
+  t_lacks "$c" no.section "an entry without a section"
+  t_eq 2 "$(grep -c '^Q' "$(aionas_savings_dir)/policy.cache")"
+  t_eq "$(printf 'start_context\tstart_context.analyze\ts\t3\nmethods\tmethods.optimize\tn\t2')" "$(aionas_policy_prompts)"
+  t_eq "$(printf 'n\t2')" "$(aionas_policy_prompt methods.optimize)"
+  t_rc 1 aionas_policy_prompt methods.second
+}
+
+test_prompts_need_the_savings_prompts_capability() {
+  t_enroll
+  sed 's/, "savings_prompts"//' "$FIX/policy-prompts.json" >"$HOME/p.json"
+  export FAKE_CURL_STATUS=200 FAKE_CURL_BODY="$HOME/p.json"
+  t_rc 0 aionas_policy_sync
+  t_eq "" "$(aionas_policy_prompts)"
+  t_rc 1 aionas_policy_prompts
+  t_rc 1 aionas_policy_prompt start_context.analyze
+}
+
+test_prompts_need_a_gateway_and_an_alias() {
+  sync_prompts
+  rm -f "$HOME/.aionas/agent/enrollment.json"
+  t_rc 1 aionas_policy_prompts
+  t_enroll
+  t_rc 0 aionas_policy_prompts >/dev/null
+  t_unenroll
+  t_rc 1 aionas_policy_prompts
+}
+
+test_an_old_gateway_answer_has_no_prompt_rows() {
+  sync_ok
+  t_eq 0 "$(grep -c '^Q' "$(aionas_savings_dir)/policy.cache")"
+  t_rc 1 aionas_policy_prompts
+}
+
 t_main "$@"

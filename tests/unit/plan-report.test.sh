@@ -245,4 +245,82 @@ test_aio901_no_organization_fields_leaves_the_body_as_before() {
   t_eq "{\"tool\":\"claude_code\",\"source\":\"plan_usage\",\"observed_at\":\"2026-10-20T10:00:00Z\",\"account_uuid\":\"$UUID\",\"plan\":{\"vendor_plan_id\":\"team_premium\"},\"windows\":[]}" "$(t_call 1 body)"
 }
 
+
+# The band's seat (seat.last): the installed plan collector's own scan first,
+# else the Claude login file with the plan report's rule; never invented.
+seat_last() { cat "$(aionas_savings_dir)/seat.last" 2>/dev/null; }
+fake_collector() { # PLAN|"" : an installed collector whose dry run prints that plan
+  local d="$HOME/.aionas/agent/tools"; mkdir -p "$d"
+  { echo '#!/bin/bash'; echo 'echo "$*" >"$(dirname "$0")/args.txt"'
+    [ -n "$1" ] && echo "echo 'PAYLOAD claude_code {\"tool\":\"claude_code\",\"source\":\"plan_usage\",\"plan\":{\"vendor_plan_id\":\"$1\"},\"windows\":[]}'"
+    echo 'echo "Claude Code|x plan"'; } >"$d/aionas-plan-usage.sh"
+}
+
+test_the_seat_is_the_installed_collectors_scan_and_sends_nothing_itself() {
+  t_enroll; export AIONAS_NOW=$T0 AIONAS_BASH=/bin/bash
+  claude_json invoice claude_team default_claude_ai
+  fake_collector max_20x
+  hook >/dev/null
+  t_eq "max_20x|$T0" "$(seat_last)" "the collector's answer wins"
+  t_eq "sweep --only claude --dry-run" "$(cat "$HOME/.aionas/agent/tools/args.txt")" "its own dry run, nothing sent by it"
+}
+
+test_the_seat_falls_back_to_the_login_file_and_hides_when_unknown() {
+  t_enroll; export AIONAS_NOW=$T0 AIONAS_BASH=/bin/bash
+  claude_json invoice claude_team default_claude_max_5x
+  hook >/dev/null
+  t_eq "team_premium|$T0" "$(seat_last)" "no collector installed"
+  fake_collector ""
+  hook >/dev/null
+  t_eq "team_premium|$T0" "$(seat_last)" "a collector that finds nothing: the login file's rule"
+  claude_json api claude_team default_claude_max_5x
+  hook >/dev/null
+  t_eq "" "$(seat_last)" "an API key has no seat: nothing kept"
+}
+
+local_count() { cat "$(aionas_savings_dir)/counters/$1" 2>/dev/null; }
+
+test_a_hook_cut_short_during_the_scan_keeps_the_login_file_seat() {
+  t_enroll; export AIONAS_NOW=$T0 AIONAS_BASH=/bin/bash
+  claude_json invoice claude_team default_claude_max_5x
+  # a collector that hangs: the fallback must already be on disk before it runs
+  local d="$HOME/.aionas/agent/tools"; mkdir -p "$d"
+  printf '#!/bin/bash\ncp "%s/seat.last" "%s/seen-by-scan.txt"\n' "$(aionas_savings_dir)" "$HOME" >"$d/aionas-plan-usage.sh"
+  mkdir -p "$(aionas_savings_dir)"
+  hook >/dev/null
+  t_eq "team_premium|$T0" "$(cat "$HOME/seen-by-scan.txt" 2>/dev/null)" "the login-file seat was written before the scan started"
+}
+
+test_seat_scan_none_is_counted_locally_only_when_neither_source_knows() {
+  t_enroll; export AIONAS_NOW=$T0 AIONAS_BASH=/bin/bash
+  claude_json invoice claude_team default_claude_max_5x
+  hook >/dev/null
+  t_eq "" "$(local_count seat_scan_none)" "a known seat counts nothing"
+  claude_json api claude_team default_claude_max_5x
+  hook >/dev/null
+  hook >/dev/null
+  t_eq 2 "$(local_count seat_scan_none)" "counted per start, kept on this computer"
+  t_lacks "$(cat "$FAKE_CURL_LOG"/*/body 2>/dev/null)" seat_scan_none "never sent"
+}
+
+test_the_local_count_script_takes_closed_names_only() {
+  t_enroll
+  bash "$T_PLUGIN/commands/aionas-local-count.sh" usage_post_failed 3
+  bash "$T_PLUGIN/commands/aionas-local-count.sh" usage_post_failed
+  t_rc 2 bash "$T_PLUGIN/commands/aionas-local-count.sh" anything_else
+  t_eq 4 "$(local_count usage_post_failed)"
+}
+
+test_every_plan_id_the_scripts_emit_is_a_seat_the_band_knows() {
+  local ids band id
+  ids=$(sed -n '/^_pr_plan()/,/^}/p' "$T_PLUGIN/lib/claude-account.sh" | grep -o 'echo [a-z_0-9]*' | awk '{print $2}' | sort -u)
+  ids="$ids
+$(sed -n '/^aionas_claude_seat_scan()/,/^}/p' "$T_PLUGIN/lib/claude-account.sh" | grep -o 'pro | max[^)]*' | tr -d ' ' | tr '|' '\n')"
+  for id in $(printf '%s\n' "$ids" | sort -u); do
+    grep -q "^  $id: '" "$T_PLUGIN/hooks/band.tsx" || t_fail "band has no seat label for $id"
+    sed -n '/export const SEAT_SHORT/,/^}/p' "$T_PLUGIN/hooks/band.tsx" | grep -q "^  $id: '" || t_fail "band has no short seat label for $id"
+  done
+  t_eq 7 "$(printf '%s\n' "$ids" | sort -u | grep -c .)" "seven plan ids"
+}
+
 t_main "$@"

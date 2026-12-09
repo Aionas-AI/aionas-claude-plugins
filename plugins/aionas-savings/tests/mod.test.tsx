@@ -1,12 +1,13 @@
 // The aionas-savings mod (hooks/mod.tsx + hooks/band.tsx), run by
-// `claude plugin test` on Claude Code 2.1.299. The scripts it runs are mocked
-// at process.run (the 2.1.299 kit has no `state` noun; the band is seeded
-// through the scripts' fake output, wave-24 mod spec §9); their own behaviour
-// is covered by tests/unit/*.test.sh in the repo.
+// `claude plugin test` on Claude Code 2.1.330. The scripts it runs are mocked
+// at process.run (the band is seeded through the scripts' fake output,
+// wave-24 mod spec §9) and the What's-new atom at state.get / state.set;
+// the scripts' own behaviour is covered by tests/unit/*.test.sh in the repo.
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { MockClock } from 'claude-code/testing'
-import { subagentOutcome } from '../hooks/mod.tsx'
+import { subagentOutcome, turnTokens } from '../hooks/mod.tsx'
+import { COMPACT_MIN, HOVER, fmtTokens, tierOf } from '../hooks/band.tsx'
 
 const T0 = 1792490400 // 2026-10-20T10:00:00Z; the fixture's clock is UTC+3
 const SURFACES = ['terminal', 'desktop'] as const
@@ -16,6 +17,7 @@ const BAND = {
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
+    isCollapsed: false,
     isWorking: false,
     maxRows: 10,
     bodyColumns: 220,
@@ -52,6 +54,21 @@ type World = {
   // AIO-1083: what lib/limit-guard.sh state prints, and every env name set.
   limit: string
   envNames: string[]
+  // Wave 34 (P1a): the new --band lines, the notes the update script prints,
+  // the atoms (undefined: never written), whether $.state throws (an engine
+  // without atoms), the panes opened, the Update press and each run's timeout.
+  observe: string
+  seat: string
+  usage5h: string
+  release: string
+  update: string
+  notes: { running: string; latest: string }
+  state: Map<string, unknown>
+  hasNoAtoms: boolean
+  isUnenrolled: boolean
+  opened: string[]
+  press: () => Promise<{ exitCode: number; stdout: string }>
+  timeouts: Map<string, number>
 }
 
 const ME = ['me', 'Noa Levi', 'Acme', 'member', 'Omer Katz', 'mbp-noa'].join('\t')
@@ -69,6 +86,7 @@ function bandOut(w: World): string {
   // A line the band must never turn into a chip (required, gateway-side).
   lines.push(['method', 'cache_guard', 'on', 1, 0, 0, 0, 0, 0].join('\t'))
   lines.push(w.window, w.compactAt, w.handoff, 'gateway_host\tgw.example.test')
+  lines.push(w.observe, w.seat, w.usage5h, w.release, w.update)
   return lines.join('\n')
 }
 
@@ -102,7 +120,32 @@ function world(on: On, grant: string = 'high'): World {
     recorded: [],
     limit: '',
     envNames: [],
+    observe: 'observe\t-',
+    seat: 'seat\t-',
+    usage5h: 'usage5h\t-\t0',
+    release: 'whatsnew\t0.8.0\t-',
+    update: 'update\t-\tnone\t1',
+    notes: { running: '', latest: '' },
+    state: new Map<string, unknown>([['whatsNewSeenVersion', '0.8.0']]),
+    hasNoAtoms: false,
+    isUnenrolled: false,
+    opened: [],
+    press: async () => ({ exitCode: 0, stdout: 'Aionas savings 0.8.0 is installed. Restart Claude to use it.' }),
+    timeouts: new Map<string, number>(),
   }
+  on('state.get', ($, e) => {
+    if (w.hasNoAtoms) throw new Error('no atoms on this engine')
+    return { value: { value: w.state.get(e.key), version: 0 } } as never
+  })
+  on('state.set', ($, e) => {
+    if (w.hasNoAtoms) throw new Error('no atoms on this engine')
+    w.state.set(e.key, (e as { value: unknown }).value)
+    return { value: { isSet: true, version: 1 } } as never
+  })
+  on('ui.open', ($, e) => {
+    w.opened.push(e.id)
+    return { value: { isOpen: true } } as never
+  })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: w.sessionId }))
   on('session.cwd', () => ({ value: '/work/my repo' }))
@@ -117,9 +160,19 @@ function world(on: On, grant: string = 'high'): World {
   })
   // The engine's own band beneath the plugin (what next(e) draws).
   on('ui.render', { component: 'AbovePrompt' }, () => ({ type: 'Text', props: {}, children: ['engine band'] }) as never)
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     w.argv.push([...e.argv])
     const a = e.argv.join(' ')
+    const script = (e.argv[1] ?? '').split('/').slice(-2).join('/')
+    if (script !== '') w.timeouts.set(script, (e as { init?: { timeoutMs?: number } }).init?.timeoutMs ?? 0)
+    if (a.includes('aionas-update.sh --notes')) {
+      const which = e.argv.at(-1) === 'latest' ? 'latest' : 'running'
+      return { value: { exitCode: 0, stdout: w.notes[which], stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (a.includes('aionas-update.sh')) {
+      const r = await w.press()
+      return { value: { exitCode: r.exitCode, stdout: r.stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const last = e.argv.slice(-2)
     let stdout = ''
     let exitCode = 0
@@ -135,7 +188,7 @@ function world(on: On, grant: string = 'high'): World {
     else if (a.includes('ps -o args=')) stdout = w.parentArgs
     else if (a.includes('--band')) {
       reads += 1
-      stdout = bandOut(w)
+      stdout = w.isUnenrolled ? '' : bandOut(w)
     } else if (a.includes('--end')) {
       const id = last[1] as string
       w.methods[id] = { ...(w.methods[id] as M), active: 1, until: 0 }
@@ -172,8 +225,6 @@ function world(on: On, grant: string = 'high'): World {
   return w
 }
 
-const TIPS_WINDOW = 'Sessions you open before the timer ends may go up to xhigh or max.'
-
 const textOf = (n: any): string =>
   typeof n === 'string'
     ? n
@@ -182,40 +233,6 @@ const textOf = (n: any): string =>
       : n.type === 'Button' && (n.children ?? []).length === 0
         ? `[ ${String(n.props?.label ?? '')} ]`
         : (n.children ?? []).map(textOf).join('')
-
-// What a chip shows (its glyph and its Button or Text), without its tip.
-async function chipText(ui: any, id: string): Promise<string> {
-  const at = await ui.find({ key: `aionas-tipat-${id}` })
-  if (at === undefined) return ''
-  const shown = (at.children ?? []).filter((c: any) => c?.props?.position !== 'absolute')
-  const flat = (n: any): string => (n?.type === 'Box' ? (n.children ?? []).map(flat).join(' ') : textOf(n))
-  return shown.map(flat).join(' ').replace(/\[ (.*?) \]/g, '$1').replace(/\s+/g, ' ').trim()
-}
-
-const TIPS_SAVED =
-  'An estimate since the first full day after install, net of anything that got worse. On a subscription plan it is not money you were charged.'
-
-// The tip of element `id`: on the desktop the hidden absolute card inside its
-// keyed Box; on the terminal the hidden row under the band its scope reveals.
-async function cardOf(ui: any, id: string, surface = 'desktop'): Promise<any> {
-  if (surface === 'terminal') {
-    // The drawn tree carries hover on the element itself (find does not).
-    let row: any
-    const walk = (n: any): void => {
-      if (n === null || typeof n !== 'object' || row !== undefined) return
-      if (n.props?.key === `aionas-tip-${id}`) row = n
-      for (const c of n.children ?? []) walk(c)
-    }
-    walk(await ui.drawn())
-    expect(row).toBeDefined()
-    return row
-  }
-  const at = await ui.find({ key: `aionas-tipat-${id}` })
-  expect(at).toBeDefined()
-  const card = (at.children ?? []).find((c: any) => c?.props?.position === 'absolute')
-  expect(card).toBeDefined()
-  return card
-}
 
 const scriptRuns =(w: World, script: string): string[][] => w.argv.filter(a => a.some(x => x.endsWith(script)))
 
@@ -241,376 +258,773 @@ function bottomStep(on: On, w: World, seen: (string | undefined)[]): void {
   })
 }
 
-describe('band: one line and the full view (M1)', () => {
-  test('one line shows who, saved today, the chips and More; More opens the full view and Less returns', async ($, on) => {
-    world(on)
+// What a surface shows of a node: no hidden tip row, no hover card.
+const shown = (n: any): string =>
+  typeof n === 'string'
+    ? n
+    : n === null || typeof n !== 'object'
+      ? ''
+      : n.props?.position === 'absolute' || n.props?.display === 'none'
+        ? ''
+        : n.type === 'Button' && (n.children ?? []).length === 0
+          ? `[ ${String(n.props?.label ?? '')} ]`
+          : (n.children ?? []).map(shown).join('')
+
+// The one line's parts as drawn, and the line as one string.
+async function lineParts(ui: any): Promise<string[]> {
+  const line = await ui.find({ key: 'aionas-line' })
+  expect(line).toBeDefined()
+  return (line.children ?? []).map(shown).filter((t: string) => t !== '')
+}
+const lineText = async (ui: any): Promise<string> => (await lineParts(ui)).join(' ')
+const rowOf = async (ui: any, key: string): Promise<string | undefined> => {
+  const n = await ui.find({ key })
+  return n === undefined ? undefined : shown(n)
+}
+const cellsOf = (s: string): number => [...s].length
+
+// The hover text of element `key`: on the desktop its card (absolute, hidden
+// until hovered); on the terminal the hidden row under the band its scope
+// reveals.
+async function tipText(ui: any, key: string, surface: string): Promise<string> {
+  if (surface === 'terminal') {
+    let row: any
+    const walk = (n: any): void => {
+      if (n === null || typeof n !== 'object' || row !== undefined) return
+      if (n.props?.key === `aionas-tip-${key}`) row = n
+      for (const c of n.children ?? []) walk(c)
+    }
+    walk(await ui.drawn())
+    expect(row).toBeDefined()
+    return (row.children ?? []).map(textOf).join(' ')
+  }
+  const at = await ui.find({ key: `${key}-hover` })
+  expect(at).toBeDefined()
+  const card = (at.children ?? []).find((c: any) => c?.props?.position === 'absolute')
+  expect(card).toBeDefined()
+  return (card.children ?? []).map(textOf).join(' ')
+}
+
+const SAVINGS_BIG = ['savings', 'api_value', '12.5', '1472.25', '42000000', '1894400000', '2026-10-21', '-', '-', '30', String(T0)].join('\t')
+const SAVINGS_NONE = ['savings', 'api_value', '-', '0', '-', '0', '2026-10-20', '61.2', '2100000', '0', String(T0)].join('\t')
+const offByOrg = (w: World) => {
+  for (const id of ORDER) w.methods[id] = { ...(w.methods[id] as M), state: 'off', active: 0 }
+}
+const at = ($: any, surface: string, columns: number, extra: Record<string, unknown> = {}) =>
+  $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columns, ...extra } })
+
+describe('band: one line (AIO-1150)', () => {
+  test('all methods on and no alert: exactly the brand, the saving and ›; no chips, no "N savings on"', async ($, on) => {
+    const w = world(on)
+    w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 }
     await start($)
     for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ type: 'Text', text: /aionas │ Noa Levi · Acme · mbp-noa · subscription │ saved since 8 Oct ~\$46\.20 est\./ })).toBeDefined()
-      expect((await chipText(ui, 'subagent_sonnet'))).toContain('● sonnet subagents')
-      expect((await chipText(ui, 'effort_default'))).toBe('● medium · allow more')
-      expect((await chipText(ui, 'subagent_sonnet'))).toContain('● sonnet subagents')
-      expect(await ui.find({ type: 'Text', text: /^○ handoff$/ })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-more' })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-hide' })).toBeUndefined()
+      const ui = await at($, surface, 100)
+      expect(await lineParts(ui)).toEqual(['aionas', 'saved ~$46.20 since 8 Oct', '›'])
+      const all = (await rowOf(ui, 'aionas-band')) as string
+      expect(all).toBe('aionassaved ~$46.20 since 8 Oct›')
+      expect(all).not.toMatch(/savings on|sonnet|medium|handoff|unused|write/)
+      for (const key of ['aionas-alert', 'aionas-off', 'aionas-update-row', 'aionas-whatsnew', 'aionas-more', 'aionas-compact'])
+        expect(await ui.find({ key })).toBeUndefined()
       expect(await ui.find({ text: /👍|👎|Pause/ })).toBeUndefined()
-      expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
-
-      await ui.press({ key: 'aionas-more' })
-      expect(await ui.find({ type: 'Text', text: /Noa Levi · Acme · member · lead Omer Katz · computer mbp-noa · via subscription/ })).toBeDefined()
-      expect(
-        await ui.find({ type: 'Text', text: 'saved since 8 Oct (13 days) ~$46.20 · today ~$3.80 · estimated · updated 13:05' }),
-      ).toBeDefined()
-      expect((await chipText(ui, 'subagent_sonnet'))).toContain('● sonnet subagents · 4 today')
-      expect((await ui.find({ key: 'aionas-xhigh' }))?.props.label).toBe('allow higher effort for 10 min')
-      expect(await ui.find({ key: 'aionas-more' })).toBeUndefined()
-
-      await ui.press({ key: 'aionas-less' })
-      expect(await ui.find({ key: 'aionas-more' })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-less' })).toBeUndefined()
       await ui.unmount()
     }
   })
 
-  test('an old server (no me, no savings) shows the local half only', async ($, on) => {
+  test('the whole line opens the side panel: every part of it is a press', async ($, on) => {
+    const w = world(on)
+    await start($)
+    const ui = await at($, 'desktop', 100)
+    for (const key of ['aionas-brand', 'aionas-saved', 'aionas-open']) await ui.press({ key })
+    await w.clock.settle()
+    expect(w.opened).toEqual(['aionas-panel', 'aionas-panel', 'aionas-panel'])
+  })
+
+  test('the saved figure reads 1.9B (fmtTokens has a B tier) and names the day it counts from', async ($, on) => {
+    const w = world(on)
+    w.savings = SAVINGS_BIG
+    await start($)
+    expect(fmtTokens(1_894_400_000)).toBe('1.9B')
+    expect(fmtTokens(999_999_999)).toBe('1B')
+    expect(fmtTokens(1_400_000)).toBe('1.4M')
+    expect(fmtTokens(999_600)).toBe('1M')
+    expect(fmtTokens(61_000)).toBe('61K')
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await lineText(ui)).toBe('aionas saved 1.9B tokens since 21 Oct ›')
+      expect(await tipText(ui, 'aionas-saved', surface)).toContain('about $1472.25 at API prices')
+      await ui.unmount()
+    }
+  })
+
+  test('tiers by width: wide at 100, mid at 60, narrow at 40, each fitting on one line', async ($, on) => {
+    const w = world(on)
+    w.savings = SAVINGS_BIG
+    await start($)
+    expect([tierOf(100), tierOf(60), tierOf(40)]).toEqual(['wide', 'mid', 'narrow'])
+    const want: Record<number, string> = {
+      100: 'aionas saved 1.9B tokens since 21 Oct ›',
+      60: 'aionas saved 1.9B tokens ›',
+      40: 'aionas 1.9B saved ›',
+    }
+    for (const surface of SURFACES) {
+      for (const cols of [100, 60, 40]) {
+        const ui = await at($, surface, cols)
+        const parts = await lineParts(ui)
+        expect(parts.join(' ')).toBe(want[cols] as string)
+        const gap = cols >= 46 ? 2 : 1
+        expect(parts.reduce((n, p) => n + cellsOf(p), 0) + gap * (parts.length - 1)).toBeLessThanOrEqual(cols)
+        await ui.unmount()
+      }
+    }
+  })
+
+  test('fresh install, nothing saved yet: "no saving yet", never "saved 0" and never a potential', async ($, on) => {
+    const w = world(on)
+    w.savings = SAVINGS_NONE
+    await start($)
+    for (const surface of SURFACES) {
+      for (const cols of [100, 60, 40]) {
+        const ui = await at($, surface, cols)
+        expect(await lineText(ui)).toBe('aionas no saving yet ›')
+        expect(shown(await ui.drawn())).not.toMatch(/saved 0|\$0|potential/)
+        await ui.unmount()
+      }
+    }
+  })
+
+  test('an old server (no savings block): the brand and › only', async ($, on) => {
     const w = world(on)
     w.me = undefined
     w.savings = undefined
     await start($)
     for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ type: 'Text', text: /^aionas │ subscription │$/ })).toBeDefined()
-      expect(await ui.find({ text: /saved since|No saving/ })).toBeUndefined()
-      expect(await ui.find({ key: 'aionas-chip-subagent_sonnet' })).toBeDefined()
+      const ui = await at($, surface, 100)
+      expect(await lineText(ui)).toBe('aionas ›')
       await ui.unmount()
     }
   })
 
-  test('cache_guard never draws a chip', async ($, on) => {
-    world(on)
+  test('not enrolled: no band at all, as before', async ($, on) => {
+    const w = world(on)
+    w.isUnenrolled = true
     await start($)
     for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ key: 'aionas-chip-cache_guard' })).toBeUndefined()
-      expect(await ui.find({ text: /cache/ })).toBeUndefined()
-      await ui.press({ key: 'aionas-more' })
-      expect(await ui.find({ text: /cache/ })).toBeUndefined()
-      await ui.press({ key: 'aionas-less' })
-      await ui.unmount()
-    }
-  })
-
-  test('hasSurvey: the band yields to the survey', async ($, on) => {
-    world(on)
-    await start($)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, hasSurvey: true } })
-      expect(await ui.find({ key: 'aionas-more' })).toBeUndefined()
+      const ui = await at($, surface, 100)
       expect(await ui.find({ text: /aionas/ })).toBeUndefined()
       expect(await ui.find({ type: 'Text', text: 'engine band' })).toBeDefined()
       await ui.unmount()
     }
   })
 
-  test('narrow widths drop the computer, then the org, then the chips past the fourth (+N)', async ($, on) => {
-    world(on)
+  test('nothing of the design preview ships: no state switcher, no old/current toggle, no sample data', async ($, on) => {
+    const w = world(on)
+    w.update = 'update\t0.8.1\tavailable\t1'
     await start($)
     for (const surface of SURFACES) {
-      let ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 185 } })
-      expect(await ui.find({ type: 'Text', text: /Noa Levi · Acme · mbp-noa · subscription │/ })).toBeDefined()
-      await ui.unmount()
-
-      ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 184 } })
-      expect(await ui.find({ type: 'Text', text: /Noa Levi · Acme · subscription │/ })).toBeDefined()
-      expect(await ui.find({ text: /mbp-noa/ })).toBeUndefined()
-      await ui.unmount()
-
-      ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 170 } })
-      expect(await ui.find({ type: 'Text', text: /aionas │ Noa Levi · subscription │ saved since 8 Oct/ })).toBeDefined()
-      expect(await ui.find({ text: /Acme/ })).toBeUndefined()
-      expect(await ui.find({ key: 'aionas-chip-unused_services' })).toBeDefined()
-      await ui.unmount()
-
-      ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 60 } })
-      expect(await ui.find({ type: 'Text', text: /aionas │ Noa Levi · subscription │ saved since 8 Oct ~\$46\.20 est\./ })).toBeDefined()
-      expect(await ui.find({ text: /Acme|mbp-noa/ })).toBeUndefined()
-      // Five chips (AIO-1073): four drawn, one more.
-      expect(await ui.find({ key: 'aionas-chip-unused_services' })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-chip-write_minimum' })).toBeUndefined()
-      expect(await ui.find({ type: 'Text', text: '+1' })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-more' })).toBeDefined()
-      await ui.unmount()
-    }
-  })
-
-  test('a subscription user sees tokens and the API value; a gateway user sees the route', async ($, on) => {
-    const w = world(on)
-    w.savings = SAVINGS_SUB
-    w.env.set('ANTHROPIC_BASE_URL', 'https://GW.example.test/anthropic')
-    await start($)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 300 } })
-      expect(
-        await ui.find({ type: 'Text', text: /mbp-noa · gateway │ saved since 8 Oct 9M tokens \(≈ \$40\.00 API value\) est\./ }),
-      ).toBeDefined()
-      await ui.press({ key: 'aionas-more' })
-      expect(
-        await ui.find({
-          type: 'Text',
-          text: 'saved since 8 Oct (13 days) 9M tokens (≈ $40.00 API value) · today 1.4M tokens (≈ $5.10 API value) · estimated · updated 13:00',
-        }),
-      ).toBeDefined()
-      await ui.press({ key: 'aionas-less' })
-      await ui.unmount()
-    }
-  })
-})
-
-describe('band: the savings figure (AIO-867)', () => {
-  const line = (f: (string | number)[]): string => ['savings', ...f.map(String)].join('\t')
-  test('install day: no number, the potential instead; never a negative amount', async ($, on) => {
-    const w = world(on)
-    w.savings = line(['api_value', '-', '-', '-', '-', '2026-10-20', '61.2', '2100000', '0', T0])
-    await start($)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 300 } })
-      expect(
-        await ui.find({ type: 'Text', text: /│ No saving measured yet · potential this month 2\.1M tokens \(≈ \$61\.20 API value\)/ }),
-      ).toBeDefined()
-      expect(await ui.find({ text: /-\$|saved today/ })).toBeUndefined()
-      await ui.unmount()
-    }
-    w.savings = line(['usd', '-1.2', '-4.5', '-300', '-900', '2026-10-08', '20', '-', '20', T0])
-    await w.clock.advance(30_000)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, bodyColumns: 300 } })
-    expect(await ui.find({ type: 'Text', text: /│ No saving measured yet │/ })).toBeDefined()
-    expect(await ui.find({ text: /-\$|potential/ })).toBeUndefined()
-    await ui.press({ key: 'aionas-more' })
-    expect(await ui.find({ type: 'Text', text: 'No saving measured yet · estimated · updated 13:00' })).toBeDefined()
-  })
-
-  test('the potential shows beside the figure until 14 counted days', async ($, on) => {
-    const w = world(on)
-    w.savings = line(['api_value', '1', '5.1', '100000', '1400000', '2026-10-17', '61.2', '2100000', '3', T0])
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 300 } })
-    expect(
-      await ui.find({
-        type: 'Text',
-        text: /saved since 17 Oct 1\.4M tokens \(≈ \$5\.10 API value\) est\. · potential this month 2\.1M tokens/,
-      }),
-    ).toBeDefined()
-    await ui.press({ key: 'aionas-more' })
-    expect(
-      await ui.find({
-        type: 'Text',
-        text: 'saved since 17 Oct (3 days) 1.4M tokens (≈ $5.10 API value) · today 100K tokens (≈ $1.00 API value) · potential this month 2.1M tokens (≈ $61.20 API value) · estimated · updated 13:00',
-      }),
-    ).toBeDefined()
-    await ui.press({ key: 'aionas-less' })
-    w.savings = line(['api_value', '1', '5.1', '100000', '1400000', '2026-10-01', '61.2', '2100000', '14', T0])
-    await w.clock.advance(30_000)
-    expect(await ui.find({ text: /potential/ })).toBeUndefined()
-  })
-})
-
-describe('band: chips and the one-click bypass (M3)', () => {
-  test('a chip press bypasses that method for 1h; the chip says off until; pressing again ends it with --end', async ($, on) => {
-    const w = world(on)
-    await start($)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      const before = scriptRuns(w, 'commands/aionas-bypass.sh').length
-      await ui.press({ key: 'aionas-chip-subagent_sonnet' })
-      const runs = scriptRuns(w, 'commands/aionas-bypass.sh').slice(before)
-      expect(runs[0]?.slice(-2)).toEqual(['subagent_sonnet', '1h'])
-      expect(runs.some(a => a.includes('--band'))).toBe(true)
-      expect((await chipText(ui, 'subagent_sonnet'))).toContain('◌ sonnet subagents · off until 14:00')
-      await ui.press({ key: 'aionas-chip-subagent_sonnet' })
-      const ended = scriptRuns(w, 'commands/aionas-bypass.sh').find(a => a.includes('--end'))
-      expect(ended?.slice(-2)).toEqual(['--end', 'subagent_sonnet'])
-      expect((await chipText(ui, 'subagent_sonnet'))).toContain('● sonnet subagents')
-      expect(w.toasts.some(t => t.includes('back on'))).toBe(true)
-      expect(w.toasts.some(t => t.includes('off for you for 1 hour'))).toBe(true)
-      await ui.unmount()
-    }
-  })
-
-  test('a method whose self-override the admin blocked becomes a request: request pending, display only', async ($, on) => {
-    const w = world(on)
-    ;(w.methods.write_minimum as M).so = 0
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'aionas-chip-write_minimum' })
-    expect(await ui.find({ key: 'aionas-chip-write_minimum' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: '◌ write-min · request pending' })).toBeDefined()
-    await ui.unmount()
-    for (const surface of SURFACES) {
-      const again = await $.ui.mount({ ...BAND, surface })
-      expect(await again.find({ type: 'Text', text: '◌ write-min · request pending' })).toBeDefined()
-      await again.unmount()
-    }
-  })
-
-  test('released and off-by-policy methods are dim and display only', async ($, on) => {
-    const w = world(on)
-    w.methods.write_minimum = { ...(w.methods.write_minimum as M), state: 'off', active: 0, released: 1 }
-    await start($)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      await ui.press({ key: 'aionas-more' })
-      expect(await ui.find({ type: 'Text', text: '○ write-min · released' })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-chip-write_minimum' })).toBeUndefined()
-      expect(await ui.find({ key: 'aionas-chip-handoff' })).toBeUndefined()
-      await ui.press({ key: 'aionas-less' })
-      await ui.unmount()
-    }
-  })
-
-  test('the effort chip opens the window that allows higher effort; it counts down every 15 s with a dim second line', async ($, on) => {
-    const w = world(on)
-    const clock = w.clock
-    await start($)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      await ui.press({ key: 'aionas-chip-effort_default' })
-      const xhigh = scriptRuns(w, 'commands/aionas-xhigh.sh')
-      expect(xhigh.at(-1)?.slice(-1)[0]).toMatch(/commands\/aionas-xhigh\.sh$/)
-      expect(w.toasts.at(-1)).toContain('you may raise them to xhigh (Extra) or max with /effort')
-      expect(await ui.find({ type: 'Text', text: '◆ higher effort allowed · 10:00 left' })).toBeDefined()
-      expect(
-        await ui.find({
-          type: 'Text',
-          text: 'sessions you open in the next 10 min may use /effort xhigh (Extra) or max · this one stays at high or below',
-        }),
-      ).toBeDefined()
-      expect(await ui.find({ text: /start at xhigh|xhigh window/ })).toBeUndefined()
-      expect(await ui.find({ key: 'aionas-chip-effort_default' })).toBeUndefined()
-      const reads = w.bandReads()
-      w.now += 15
-      await clock.advance(15_000)
-      expect(w.bandReads()).toBeGreaterThan(reads)
-      expect(await ui.find({ type: 'Text', text: '◆ higher effort allowed · 9:45 left' })).toBeDefined()
-      w.window = 'window\t-\t0\thigh'
-      w.now += 600
-      await clock.advance(15_000)
-      expect((await chipText(ui, 'effort_default'))).toBe('● medium · allow more')
-      expect(await ui.find({ text: /sessions you open in the next/ })).toBeUndefined()
-      await ui.unmount()
-    }
-  })
-
-  test('every chip and saved today has a tip: a card above it on the desktop, the row under the band on the terminal', async ($, on) => {
-    const w = world(on)
-    w.methods.write_minimum = { ...(w.methods.write_minimum as M), state: 'off', active: 0 }
-    await start($)
-    // AIO-874: the desktop app reveals an absolute card in a keyed Box, not a
-    // scope row; the terminal keeps the row under the band (Tal, 2026-10-22).
-    const expectTip = async (ui: any, surface: string, id: string, full: string) => {
-      const card = await cardOf(ui, id, surface)
-      expect(card.props.display).toBe('none')
-      const text = textOf(card)
-      if (surface === 'desktop') {
-        expect(card.hover).toEqual({ display: 'flex' })
-        expect(card.props.top).toBeLessThan(0)
-        expect(card.props.width).toBeLessThanOrEqual(56)
-        expect(card.props.left).toBeLessThanOrEqual(0)
-        expect(text).toBe(full)
-      } else {
-        expect(card.hover).toEqual({ scope: `aionas-tip-${id}`, display: 'flex' })
-        expect(card.props.position).toBeUndefined()
-        expect(text).toBe(full)
-        // The element itself joins the scope.
-        let at: any
-        const walk = (n: any): void => {
-          if (n === null || typeof n !== 'object' || at !== undefined) return
-          if (n.props?.key === `aionas-tipat-${id}`) at = n
-          for (const c of n.children ?? []) walk(c)
-        }
-        walk(await ui.drawn())
-        expect(at?.hover).toEqual({ scope: `aionas-tip-${id}` })
+      for (const cols of [100, 60, 40]) {
+        const ui = await at($, surface, cols)
+        const tree = JSON.stringify(await ui.drawn())
+        expect(tree).not.toMatch(/preview|show current band|hide current|"old"|hide old|lab-|Tal Chaim|tal-mbp|aionas-gateway-Vb/)
+        await ui.unmount()
       }
     }
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 300 } })
-      await expectTip(ui, surface, 'saved', TIPS_SAVED)
-      await expectTip(ui, surface, 'subagent_sonnet', 'Sub-agents that do not pick a model run on Sonnet. Click: off for you for 1 hour.')
-      await expectTip(ui, surface, 'effort_default', 'New sessions start at medium; high is the most you can pick. Click: for 10 min, new sessions may go up to xhigh or max.')
-      await expectTip(ui, surface, 'handoff', 'Off now. A long chat left idle gets a note to go on in a new session.')
-      await ui.press({ key: 'aionas-chip-subagent_sonnet' })
-      await expectTip(ui, surface, 'subagent_sonnet', 'Sub-agents that do not pick a model run on Sonnet. Click: back on.')
-      await ui.press({ key: 'aionas-chip-subagent_sonnet' })
-      await ui.press({ key: 'aionas-chip-effort_default' })
-      await expectTip(ui, surface, 'effort_default', TIPS_WINDOW)
-      w.window = 'window\t-\t0\thigh'
-      w.now += 600
-      await w.clock.advance(15_000)
-      await ui.press({ key: 'aionas-more' })
-      await expectTip(ui, surface, 'write_minimum', 'Off now. Claude writes only what the task needs.')
-      await ui.press({ key: 'aionas-less' })
-      await ui.unmount()
-    }
   })
 
-  test('on the desktop a card near the right edge moves left to stay inside the band', async ($, on) => {
+  test('hasSurvey: the band yields to the survey; cache_guard is never drawn', async ($, on) => {
     world(on)
     await start($)
-    const desk = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 209 } })
-    expect((await cardOf(desk, 'write_minimum', 'desktop')).props.left).toBeLessThan(0)
-    expect((await cardOf(desk, 'saved', 'desktop')).props.left).toBe(0)
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, hasSurvey: true } })
+      expect(await ui.find({ text: /aionas/ })).toBeUndefined()
+      expect(await ui.find({ type: 'Text', text: 'engine band' })).toBeDefined()
+      await ui.unmount()
+      const band = await at($, surface, 100)
+      expect(shown(await band.drawn())).not.toMatch(/cache/)
+      await band.unmount()
+    }
   })
 
-  test('a chip shows its state in color beside its Button: on green, off grey (a desktop drops a Button\'s child colors)', async ($, on) => {
+  test('every element has hover info; the hover settings are one constant (300 ms wanted)', async ($, on) => {
     const w = world(on)
+    w.methods.subagent_sonnet = { ...(w.methods.subagent_sonnet as M), active: 0, until: T0 + 3600 }
+    w.update = 'update\t0.8.1\tavailable\t1'
+    w.state.set('whatsNewSeenVersion', '0.7.0')
+    w.limit = 'limit\twarn\tfive_hour\t86\t' + String(T0 + 7200)
+    expect(HOVER.delayMs).toBe(300)
+    expect(HOVER.maxWidth).toBe(52)
     await start($)
     for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      const glyph = async (id: string) => (await ui.find({ key: `aionas-tipat-${id}` })).children[0].children[0]
-      expect((await glyph('subagent_sonnet')).props.color).toBe('success')
-      expect((await ui.find({ key: 'aionas-chip-subagent_sonnet' })).props.dimColor).toBe(false)
-      await ui.press({ key: 'aionas-chip-subagent_sonnet' })
-      expect((await glyph('subagent_sonnet')).props.dimColor).toBe(true)
-      expect((await ui.find({ key: 'aionas-chip-subagent_sonnet' })).props.dimColor).toBe(true)
-      await ui.press({ key: 'aionas-chip-subagent_sonnet' })
-      const off = await ui.find({ key: 'aionas-tipat-handoff' })
-      expect(off.children[0].props.dimColor).toBe(true)
+      const ui = await at($, surface, 100)
+      for (const key of ['aionas-brand', 'aionas-saved', 'aionas-whatsnew', 'aionas-open', 'aionas-off', 'aionas-back-on', 'aionas-update-what', 'aionas-update', 'aionas-alert-head', 'aionas-sonnet'])
+        expect((await tipText(ui, key, surface)).length).toBeGreaterThan(10)
+      expect(await tipText(ui, 'aionas-brand', surface)).toContain('Noa Levi · Acme · via subscription')
       await ui.unmount()
     }
-    expect(w.toasts.length).toBeGreaterThan(0)
+  })
+})
+
+describe('band: observe only (W34-6)', () => {
+  const observing = (w: World) => {
+    offByOrg(w)
+    w.observe = 'observe\t42000000'
+    w.usage5h = `usage5h\t34\t${T0 + 3 * 3600}`
+    w.seat = 'seat\tteam_premium'
+  }
+
+  test('every method off by the organization: tokens today, the 5-hour % and the seat, then ›; never a saving', async ($, on) => {
+    const w = world(on)
+    observing(w)
+    w.savings = SAVINGS_BIG
+    await start($)
+    const want: Record<number, string> = {
+      100: 'aionas 42M tokens today 5-hour 34% Team premium ›',
+      60: 'aionas 42M tokens today 5h 34% Team premium ›',
+      40: 'aionas 42M today 5h 34% Team+ ›',
+    }
+    for (const surface of SURFACES) {
+      for (const cols of [100, 60, 40]) {
+        const ui = await at($, surface, cols)
+        const parts = await lineParts(ui)
+        expect(parts.join(' ')).toBe(want[cols] as string)
+        const gap = cols >= 46 ? 2 : 1
+        expect(parts.reduce((n, p) => n + cellsOf(p), 0) + gap * (parts.length - 1)).toBeLessThanOrEqual(cols)
+        expect(shown(await ui.drawn())).not.toMatch(/saved|saving|potential|\$/)
+        await ui.unmount()
+      }
+    }
+    const ui = await at($, 'desktop', 100)
+    expect(await tipText(ui, 'aionas-5h', 'desktop')).toContain("5-hour window is used: 34%. It resets at 16:00.")
+    expect(await tipText(ui, 'aionas-today', 'desktop')).toContain('on this computer')
+    expect(await tipText(ui, 'aionas-seat', 'desktop')).toContain('Your Claude seat')
   })
 
-  test('a session opened in a window says it may go higher, then the level it was raised to', async ($, on) => {
-    const w = world(on, 'xhigh')
-    w.window = `window\txhigh\t${T0 + 300}\txhigh`
-    on('command.run', { command: 'effort' }, () => ({ text: 'engine' }))
+  test('a figure that is not known is left out, never drawn as 0', async ($, on) => {
+    const w = world(on)
+    offByOrg(w)
+    await start($)
+    for (const surface of SURFACES) {
+      for (const cols of [100, 60, 40]) {
+        const ui = await at($, surface, cols)
+        expect(await lineText(ui)).toBe(cols >= 46 ? 'aionas savings off by your organization ›' : 'aionas observing ›')
+        expect(shown(await ui.drawn())).not.toMatch(/ 0 |0%|0 tokens/)
+        await ui.unmount()
+      }
+    }
+    w.observe = 'observe\t0'
+    w.usage5h = 'usage5h\t-\t0'
+    await w.clock.advance(30_000)
+    const ui = await at($, 'terminal', 100)
+    expect(await lineText(ui)).toBe('aionas savings off by your organization ›')
+  })
+
+  test('a released method counts as off; a method you turned off for a while does not make it observe only', async ($, on) => {
+    const w = world(on)
+    observing(w)
+    w.methods.write_minimum = { ...(w.methods.write_minimum as M), state: 'off', active: 0, released: 1 }
+    await start($)
+    let ui = await at($, 'terminal', 100)
+    expect(await lineText(ui)).toContain('42M tokens today')
+    await ui.unmount()
+    w.methods.subagent_sonnet = { ...(w.methods.subagent_sonnet as M), state: 'on', active: 0, until: T0 + 3600 }
+    await w.clock.advance(30_000)
+    ui = await at($, 'terminal', 100)
+    expect(await lineText(ui)).toBe('aionas saved ~$46.20 since 8 Oct ›')
+  })
+
+  test('tokens used today: each ended turn\'s usage (main loop and sub-agents) goes to the next read; a failed read keeps it', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', ($, e) => ({ text: e.answer }))
+    await start($)
+    await w.clock.settle()
+    const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000, cache_creation_input_tokens: 300, model: 'claude-opus-5-5' }
+    expect(turnTokens(usage)).toBe(6500)
+    expect(turnTokens(undefined)).toBe(0)
+    expect(turnTokens({ input_tokens: -5, output_tokens: 'x' })).toBe(0)
+    await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false, usage, agentId: 'agent-1' } as never)
+    await $.turn.complete({ turnId: 't2', reason: 'answer', answer: '', durationMs: 1, isAborted: false, usage } as never)
+    await w.clock.settle()
+    const reads = w.argv.filter(a => a.includes('--band'))
+    expect(reads.at(-1)?.slice(-3)).toEqual(['--band', '--add-tokens', '13000'])
+    expect(reads.filter(a => a.includes('--add-tokens')).length).toBe(1)
+    await w.clock.advance(30_000)
+    expect(w.argv.filter(a => a.includes('--band')).at(-1)?.slice(-1)).toEqual(['--band'])
+  })
+})
+
+describe('band: one alert at most (AIO-1150)', () => {
+  const handoffOn = (w: World) => (w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 })
+
+  test('Compact never shows under 150K; at 150K the row is what (amber) and "Compact ›" with the agreed reason', async ($, on) => {
+    const w = world(on)
+    await start($)
+    expect(COMPACT_MIN).toBe(150_000)
+    await measure($, 149_999)
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await ui.find({ key: 'aionas-alert' })).toBeUndefined()
+      expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
+      await ui.unmount()
+    }
+    await measure($, 211_000)
+    for (const surface of SURFACES) {
+      for (const [cols, head] of [[100, '▲ 211K in this chat'], [60, '▲ 211K chat'], [40, '▲ 211K']] as const) {
+        const ui = await at($, surface, cols)
+        expect(await rowOf(ui, 'aionas-alert')).toBe(`${head}Compact ›`)
+        await ui.unmount()
+      }
+      const ui = await at($, surface, 100)
+      expect(await tipText(ui, 'aionas-compact', surface)).toBe(
+        'Every turn re-reads all 211K tokens of this chat. Compacting brings it to about 40K, so each next turn is about 171K lighter.',
+      )
+      await ui.unmount()
+      const working = await at($, surface, 100, { isWorking: true })
+      expect(await working.find({ key: 'aionas-compact' })).toBeUndefined()
+      expect(await working.find({ key: 'aionas-alert' })).toBeDefined()
+      await working.unmount()
+    }
+    expect(w.argv.some(a => a.includes('compact'))).toBe(false)
+  })
+
+  test('limit > cold > big chat: only one row at a time, each with its agreed reason', async ($, on) => {
+    const w = world(on)
+    handoffOn(w)
+    w.limit = 'limit\twarn\tfive_hour\t86\t' + String(T0 + 7200)
+    w.handoff = `handoff\tdelivered\t0\t${T0 - 20 * 60}\t1`
+    await start($)
+    await measure($, 211_000)
+    const rows = async (ui: any): Promise<number> => (await ui.findAll({ key: 'aionas-alert' })).length
+    let ui = await at($, 'terminal', 100)
+    expect(await rows(ui)).toBe(1)
+    expect(await rowOf(ui, 'aionas-alert')).toBe('▲ 5-hour window 86% · resets 15:00Switch to Sonnet ›')
+    expect(await tipText(ui, 'aionas-sonnet', 'terminal')).toBe(
+      'Your 5-hour window is at 86% and resets at 15:00. Sonnet uses less of it, so you can keep working until then. Aionas never changes your model by itself.',
+    )
+    await ui.press({ key: 'aionas-sonnet' })
+    expect(w.toasts.at(-1)).toBe('To switch, type /model sonnet. Aionas never changes your model by itself.')
+    expect(w.envNames.filter(n => /MODEL/.test(n) && !n.includes('SUBAGENT'))).toEqual([])
+    await ui.unmount()
+
+    w.limit = ''
+    await w.clock.advance(30_000)
+    ui = await at($, 'terminal', 100)
+    expect(await rows(ui)).toBe(1)
+    expect(await rowOf(ui, 'aionas-alert')).toBe('◷ cold for 20 minNew chat ›')
+    expect(await tipText(ui, 'aionas-new-chat', 'terminal')).toBe(
+      'Opens a new conversation from the handoff doc already written for this chat: it starts from about 3K tokens. Going on here re-reads all 211K. This chat is kept, so you can come back to it.',
+    )
+    await ui.unmount()
+
+    w.handoff = 'handoff\t-\t0\t0\t0'
+    await w.clock.advance(30_000)
+    ui = await at($, 'terminal', 100)
+    expect(await rows(ui)).toBe(1)
+    expect(await rowOf(ui, 'aionas-alert')).toBe('▲ 211K in this chatCompact ›')
+  })
+})
+
+describe('band: off by you, and back on', () => {
+  test('a method you turned off: named with its end time and "back on"; the press ends it with --end', async ($, on) => {
+    const w = world(on)
+    w.methods.subagent_sonnet = { ...(w.methods.subagent_sonnet as M), active: 0, until: T0 + 3600 }
+    await start($)
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await rowOf(ui, 'aionas-off-hover')).toBe('○ sonnet sub-agents off by you until 14:00')
+      expect(await rowOf(ui, 'aionas-back-on-hover')).toBe('back on')
+      expect(await tipText(ui, 'aionas-off', surface)).toContain('turns back on by itself at 14:00')
+      await ui.unmount()
+    }
+    const ui = await at($, 'terminal', 40)
+    expect(await rowOf(ui, 'aionas-off-hover')).toBe('○ sonnet sub-agents off')
+    await ui.press({ key: 'aionas-back-on' })
+    await w.clock.settle()
+    expect(w.argv.find(a => a.includes('--end'))?.slice(-2)).toEqual(['--end', 'subagent_sonnet'])
+    expect(w.toasts.at(-1)).toMatch(/is back on for you/)
+    expect(await ui.find({ key: 'aionas-off' })).toBeUndefined()
+  })
+
+  test('a request the admin must approve: request pending, no "back on"; effort turned off has no "back on"', async ($, on) => {
+    const w = world(on)
+    w.methods.unused_services = { ...(w.methods.unused_services as M), pending: 1 }
+    await start($)
+    let ui = await at($, 'terminal', 100)
+    expect(await rowOf(ui, 'aionas-pending-hover')).toBe('◌ unused tools off off · request pending')
+    expect(await ui.find({ key: 'aionas-back-on' })).toBeUndefined()
+    await ui.unmount()
+    w.methods.unused_services = { ...(w.methods.unused_services as M), pending: 0 }
+    w.methods.effort_default = { ...(w.methods.effort_default as M), active: 0, until: T0 + 3600 }
+    await w.clock.advance(30_000)
+    ui = await at($, 'terminal', 100)
+    expect(await rowOf(ui, 'aionas-off-hover')).toBe('○ medium effort off by you until 14:00')
+    expect(await ui.find({ key: 'aionas-back-on' })).toBeUndefined()
+  })
+
+  test('the higher-effort window shows its countdown and moves every 15 s', async ($, on) => {
+    const w = world(on)
+    w.window = `window\txhigh\t${T0 + 600}\thigh`
+    await start($)
+    const ui = await at($, 'terminal', 100)
+    expect(await rowOf(ui, 'aionas-window-hover')).toBe('◆ higher effort allowed · 10:00 left')
+    w.now += 15
+    await w.clock.advance(15_000)
+    expect(await rowOf(ui, 'aionas-window-hover')).toBe('◆ higher effort allowed · 9:45 left')
+  })
+})
+
+describe("band: What's new, once per version (AIO-1150)", () => {
+  const NOTES = ['version\t0.8.0', 'item\tA calmer band with a side panel', 'item\tUpdates wait for you'].join('\n')
+
+  test('a fresh install records its version silently and shows nothing', async ($, on) => {
+    const w = world(on)
+    w.state = new Map()
+    w.release = 'whatsnew\t0.8.0\t-'
+    await start($)
+    await w.clock.settle()
+    expect(w.state.get('whatsNewSeenVersion')).toBe('0.8.0')
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await ui.find({ key: 'aionas-whatsnew' })).toBeUndefined()
+      await ui.unmount()
+    }
+  })
+
+  test('after an update: the marker, the card with that version\'s CHANGELOG items, and "Got it" hides both for good', async ($, on) => {
+    const w = world(on)
+    w.state = new Map()
+    w.release = 'whatsnew\t0.8.0\t0.7.0'
+    w.notes.running = NOTES
+    await start($)
+    await w.clock.settle()
+    expect(w.state.get('whatsNewSeenVersion')).toBe('0.7.0')
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await rowOf(ui, 'aionas-whatsnew-hover')).toBe('✦ new look in 0.8.0 · see what changed')
+      expect(await tipText(ui, 'aionas-whatsnew', surface)).toContain('Version 0.8.0 arrived on this computer')
+      await ui.unmount()
+    }
+    expect((await at($, 'terminal', 60).then(u => rowOf(u, 'aionas-whatsnew-hover')))).toBe("✦ 0.8.0: what's new")
+    const ui = await at($, 'desktop', 100)
+    expect(await ui.find({ key: 'aionas-whatsnew-card' })).toBeUndefined()
+    await ui.press({ key: 'aionas-whatsnew' })
+    expect(await rowOf(ui, 'aionas-whatsnew-card')).toBe("What's new in 0.8.0• A calmer band with a side panel• Updates wait for you[ Got it ]")
+    expect(await ui.find({ text: /update ›|Update ›/ })).toBeUndefined()
+    await ui.press({ key: 'aionas-got-it' })
+    await w.clock.settle()
+    expect(w.state.get('whatsNewSeenVersion')).toBe('0.8.0')
+    expect(await ui.find({ key: 'aionas-whatsnew' })).toBeUndefined()
+    expect(await ui.find({ key: 'aionas-whatsnew-card' })).toBeUndefined()
+    // A new session: still nothing.
+    await start($)
+    await w.clock.settle()
+    const again = await at($, 'terminal', 100)
+    expect(await again.find({ key: 'aionas-whatsnew' })).toBeUndefined()
+  })
+
+  test('a seen version older than the running one shows the marker; the card degrades to one line without notes', async ($, on) => {
+    const w = world(on)
+    w.state.set('whatsNewSeenVersion', '0.7.0')
+    w.notes.running = ''
+    await start($)
+    const ui = await at($, 'terminal', 100)
+    await ui.press({ key: 'aionas-whatsnew' })
+    expect(await rowOf(ui, 'aionas-whatsnew-card')).toBe("What's new in 0.8.0Version 0.8.0 is installed. Its notes are in the plugin's CHANGELOG.[ Got it ]")
+  })
+})
+
+describe('band: the update marker (AIO-1146)', () => {
+  const NOTES = ['version\t0.8.1', 'item\tThe saved figure reads 1.9B', 'item\tUpdates wait for you'].join('\n')
+
+  test('none: no marker when the marketplace has only the running version (no false positive)', async ($, on) => {
+    const w = world(on)
+    await start($)
+    for (const update of ['update\t-\tnone\t1', 'update\t0.8.0\tnone\t1']) {
+      w.update = update
+      await w.clock.advance(30_000)
+      for (const surface of SURFACES) {
+        const ui = await at($, surface, 100)
+        expect(await ui.find({ key: 'aionas-update-row' })).toBeUndefined()
+        expect(shown(await ui.drawn())).not.toMatch(/Update|update/)
+        await ui.unmount()
+      }
+    }
+  })
+
+  test('available: names the version, the hover lists its release notes, and the button updates', async ($, on) => {
+    const w = world(on)
+    w.update = 'update\t0.8.1\tavailable\t1'
+    w.notes.latest = NOTES
+    let release: (r: { exitCode: number; stdout: string }) => void = () => undefined
+    w.press = () => new Promise(r => (release = r))
+    await start($)
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await rowOf(ui, 'aionas-update-row')).toBe('Update available · 0.8.1Update ›')
+      expect(await tipText(ui, 'aionas-update', surface)).toContain("What's new in 0.8.1")
+      expect(await tipText(ui, 'aionas-update', surface)).toContain('The saved figure reads 1.9B')
+      await ui.unmount()
+    }
+    const ui = await at($, 'terminal', 100)
+    const pressing = ui.press({ key: 'aionas-update' })
+    await w.clock.settle()
+    expect(await rowOf(ui, 'aionas-updating-hover')).toBe('Updating…')
+    expect(await ui.find({ key: 'aionas-update' })).toBeUndefined()
+    w.update = 'update\t0.8.1\tinstalled\t1'
+    release({ exitCode: 0, stdout: 'Aionas savings 0.8.1 is installed. Restart Claude to use it.' })
+    await pressing
+    await w.clock.settle()
+    const run = w.argv.find(a => (a[1] ?? '').endsWith('commands/aionas-update.sh') && a.length === 2)
+    expect(run).toBeDefined()
+    expect(w.timeouts.get('commands/aionas-update.sh')).toBeGreaterThanOrEqual(120_000)
+    expect(w.toasts.at(-1)).toBe('Aionas savings 0.8.1 is installed. Restart Claude to use it.')
+    expect(await rowOf(ui, 'aionas-update-done-hover')).toBe('✓ 0.8.1 installed · restart Claude to use it')
+    expect(await ui.find({ key: 'aionas-update' })).toBeUndefined()
+  })
+
+  test('failed: one plain line that this version keeps working, and the button comes back', async ($, on) => {
+    const w = world(on)
+    w.update = 'update\t0.8.1\tavailable\t1'
+    w.press = async () => {
+      w.update = 'update\t0.8.1\tfailed\t1'
+      return { exitCode: 1, stdout: 'The update did not finish. This version keeps working, and you can try again.' }
+    }
+    await start($)
+    const ui = await at($, 'desktop', 100)
+    await ui.press({ key: 'aionas-update' })
+    await w.clock.settle()
+    expect(w.toasts.at(-1)).toMatch(/This version keeps working/)
+    expect(await rowOf(ui, 'aionas-update-row')).toBe('update failed · this version keeps workingUpdate ›')
+    expect(await ui.find({ key: 'aionas-update' })).toBeDefined()
+  })
+
+  test('the self-check did not pass: the marker shows, the button does not', async ($, on) => {
+    const w = world(on)
+    w.update = 'update\t0.8.1\tavailable\t0'
+    await start($)
+    for (const surface of SURFACES) {
+      const ui = await at($, surface, 100)
+      expect(await rowOf(ui, 'aionas-update-row')).toBe('Update available · 0.8.1')
+      expect(await ui.find({ key: 'aionas-update' })).toBeUndefined()
+      await ui.unmount()
+    }
+  })
+})
+
+describe('band: /compact once per press, and what it saved (AIO-1022, AIO-1023)', () => {
+  const handoffOn = (w: World) => (w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 })
+  const counts = (w: World): string[][] => w.argv.filter(a => a.includes('--count'))
+  const compactRuns = (on: On): { n: number } => {
+    const r = { n: 0 }
+    on('command.run', { command: 'compact' }, () => {
+      r.n += 1
+      return { text: 'compacted' }
+    })
+    return r
+  }
+  const warn = async ($: any, w: World): Promise<void> => {
+    handoffOn(w)
+    await start($)
+    await measure($, 209000)
+  }
+
+  test('four presses give one command.run and one count; "Compacting…" replaces the button on both surfaces', async ($, on) => {
+    const w = world(on)
+    const c = compactRuns(on)
+    await warn($, w)
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    await Promise.all([1, 2, 3, 4].map(() => ui.press({ key: 'aionas-compact' }).catch(() => undefined)))
+    for (let i = 0; i < 3; i++) await ui.press({ key: 'aionas-compact' }).catch(() => undefined)
+    await w.clock.settle()
+    expect(c.n).toBe(1)
+    expect(counts(w).length).toBe(1)
+    expect(counts(w)[0]?.slice(-3)).toEqual(['--count', 'handoff', 'compact_pressed'])
+    expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: 'Compacting…' })).toBeDefined()
+    const term = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    expect(await term.find({ type: 'Text', text: 'Compacting…' })).toBeDefined()
+  })
+
+  test('the context size falling draws the line once, the alert goes, and it is not in the saved figure', async ($, on) => {
+    const w = world(on)
+    compactRuns(on)
+    await warn($, w)
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'aionas-compact' })
+    await w.clock.settle()
+    await measure($, 26000)
+    const line = 'Compacted: 209K → 26K tokens, about 183K fewer tokens on each next turn'
+    for (const surface of SURFACES) {
+      const u = await $.ui.mount({ ...BAND, surface })
+      expect(await u.find({ type: 'Text', text: line })).toBeDefined()
+      expect(await u.find({ key: 'aionas-alert' })).toBeUndefined()
+      expect(await lineText(u)).toBe('aionas saved ~$46.20 since 8 Oct ›')
+      await u.unmount()
+    }
+    await measure($, 40000)
+    expect(textOf(await ui.drawn()).split('Compacted:').length).toBe(2)
+    expect(counts(w).length).toBe(1)
+  })
+
+  test('a failed /compact gives the button back and counts nothing', async ($, on) => {
+    const w = world(on)
+    on('command.run', { command: 'compact' }, () => {
+      throw new Error('refused')
+    })
+    await warn($, w)
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'aionas-compact' })
+    await w.clock.settle()
+    expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
+    expect(counts(w).length).toBe(0)
+    expect(w.toasts.at(-1)).toMatch(/did not run/)
+  })
+
+  test('context still above 150K after the run: the button returns, and a second press runs again', async ($, on) => {
+    const w = world(on)
+    const c = compactRuns(on)
+    await warn($, w)
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'aionas-compact' })
+    await w.clock.advance(10_500)
+    expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
+    await ui.press({ key: 'aionas-compact' })
+    expect(c.n).toBe(2)
+  })
+
+  test('a /compact the person types is not counted and draws no line', async ($, on) => {
+    const w = world(on)
+    compactRuns(on)
+    await warn($, w)
+    await $.command.run({ command: 'compact' })
+    await measure($, 26000)
+    expect(counts(w).length).toBe(0)
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    expect(await ui.find({ type: 'Text', text: /Compacted:/ as never })).toBeUndefined()
+  })
+})
+
+describe('band: the handoff (AIO-874)', () => {
+  const handoffOn = (w: World) => (w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 })
+
+  test('idle above the threshold: minutes left until the doc (quiet, no big-chat row meanwhile), and Done stops it', async ($, on) => {
+    const w = world(on)
+    handoffOn(w)
+    w.handoff = `handoff\tarmed\t${T0 + 42 * 60 + 10}\t0\t0`
+    await start($)
+    await measure($, 120000)
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ ...BAND, surface })
+      expect(await rowOf(ui, 'aionas-alert')).toBe('◷ handoff doc in 43 min if idleDone with this chat ›')
+      expect(await tipText(ui, 'aionas-handoff-done', surface)).toContain('A new message here takes it back')
+      await ui.unmount()
+    }
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    w.now += 15 * 60
+    await w.clock.advance(15_000)
+    expect(await rowOf(ui, 'aionas-alert')).toBe('◷ handoff doc in 28 min if idleDone with this chat ›')
+    await ui.press({ key: 'aionas-handoff-done' })
+    await w.clock.settle()
+    expect(scriptRuns(w, 'hooks/handoff-wake.sh').at(-1)?.slice(-2)).toEqual(['end', 'sess-test-1'])
+    expect(w.toasts.at(-1)).toMatch(/^Done: no handoff doc/)
+    expect(await ui.find({ key: 'aionas-alert' })).toBeUndefined()
+  })
+
+  test('a timer of an older version (no deadline) counts down from its arm time + the idle minutes', async ($, on) => {
+    const w = world(on)
+    handoffOn(w)
+    w.handoff = `handoff\tarmed\t0\t0\t0\t${T0 - 5 * 60}`
+    await start($)
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    expect(await rowOf(ui, 'aionas-alert')).toBe('◷ handoff doc in 50 min if idleDone with this chat ›')
+  })
+
+  test('a reloaded module whose session.start has not run still reads with this session id', async ($, on) => {
+    const w = world(on)
+    const r = await $.command.run({ command: 'aionas-done', args: '' } as never)
+    expect((r as any).text).toMatch(/^Done: no handoff doc/)
+    expect(scriptRuns(w, 'hooks/handoff-wake.sh').at(-1)?.slice(-2)).toEqual(['end', 'sess-test-1'])
+  })
+
+  test('/aionas-done does the same without a model turn', async ($, on) => {
+    const w = world(on)
+    await start($)
+    const r = await $.command.run({ command: 'aionas-done', args: '' } as never)
+    expect((r as any).text).toMatch(/^Done: no handoff doc/)
+    expect(scriptRuns(w, 'hooks/handoff-wake.sh').at(-1)?.slice(-2)).toEqual(['end', 'sess-test-1'])
+  })
+
+  test('after the doc: minutes left until cold; once cold, "New chat ›" continues in a new conversation (terminal)', async ($, on) => {
+    const w = world(on)
+    handoffOn(w)
+    const commands: string[] = []
+    const fills: string[] = []
+    on('command.run', { command: 'clear' }, () => {
+      commands.push('clear')
+      w.sessionId = 'sess-test-2'
+      return { text: '' }
+    })
+    on('prompt.fill', ($, e) => {
+      fills.push(e.text)
+      return { isFilled: true, text: e.text, cursor: e.text.length } as never
+    })
+    w.handoff = `handoff\tdelivered\t0\t${T0 + 30 * 60}\t1`
+    await start($)
+    await measure($, 120000)
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    expect(await rowOf(ui, 'aionas-alert')).toBe('◷ handoff doc written · cold in 30 min')
+    w.now += 31 * 60
+    await w.clock.advance(15_000)
+    await measure($, 209000)
+    expect(await rowOf(ui, 'aionas-alert')).toBe('◷ cold for 1 minNew chat ›')
+    await ui.press({ key: 'aionas-new-chat' })
+    await w.clock.advance(500)
+    expect(commands).toEqual(['clear'])
+    expect(fills).toEqual(['Continue the work described in the handoff document /h/handoff-sess-test-1.md. Read it fully first.'])
+    expect(w.toasts.at(-1)).toBe('New conversation: press Enter to start it. The old one is kept: /resume sess-test-1 goes back to it.')
+    await measure($, 12000)
+    expect(await ui.find({ type: 'Text', text: 'New conversation: 209K → 12K tokens, about 197K fewer tokens on each next turn' })).toBeDefined()
+  })
+
+  test('in the desktop app, "New chat ›" opens a session of its own through the app link; this one stays', async ($, on) => {
+    const w = world(on)
+    handoffOn(w)
+    let clears = 0
+    on('command.run', { command: 'clear' }, () => {
+      clears += 1
+      return { text: '' }
+    })
+    w.handoff = `handoff\tdelivered\t0\t${T0 - 60}\t1`
+    await start($)
+    await measure($, 209000)
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    expect(await tipText(ui, 'aionas-new-chat', 'desktop')).toContain('This chat is kept')
+    await ui.press({ key: 'aionas-new-chat' })
+    await w.clock.settle()
+    const opened = scriptRuns(w, 'hooks/handoff-wake.sh').at(-1) as string[]
+    expect(opened.slice(-2, -1)).toEqual(['open-app'])
+    const url = new URL(opened.at(-1) as string)
+    expect(url.protocol + url.host + url.pathname).toBe('claude:code/new')
+    expect(url.searchParams.get('folder')).toBe('/work/my repo')
+    expect(clears).toBe(0)
+    expect(w.toasts.at(-1)).toMatch(/^A new session opened with the handoff doc/)
+    expect(await ui.find({ type: 'Text', text: "Continued in a new conversation: it starts without this chat's 209K tokens." })).toBeDefined()
+  })
+
+  test('no doc yet, handoff off, or done: no handoff row', async ($, on) => {
+    const w = world(on)
+    w.handoff = `handoff\tdelivered\t0\t${T0 + 600}\t0`
+    handoffOn(w)
     await start($)
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(
-      await ui.find({ type: 'Text', text: 'sessions you open in the next 5 min may use /effort xhigh (Extra) or max · this one may too' }),
-    ).toBeDefined()
-    await $.command.run({ command: 'effort', args: 'max' } as never)
-    expect(
-      await ui.find({ type: 'Text', text: 'sessions you open in the next 5 min may use /effort xhigh (Extra) or max · this one is at max' }),
-    ).toBeDefined()
+    expect(await ui.find({ key: 'aionas-alert' })).toBeUndefined()
+    w.handoff = `handoff\tarmed\t${T0 + 600}\t0\t0`
+    w.methods.handoff = { ...(w.methods.handoff as M), active: 0 }
+    await w.clock.advance(30_000)
+    expect(await ui.find({ key: 'aionas-alert' })).toBeUndefined()
   })
+})
 
-  test('the effort chip shows the level the last main-loop request carried, else the settings level, else medium', async ($, on) => {
-    const w = world(on, 'xhigh')
-    bottomStep(on, w, [])
-    on('command.run', { command: 'effort' }, () => ({ text: 'engine' }))
-    w.settings = { effortLevel: 'low' }
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect((await chipText(ui, 'effort_default'))).toBe('● low · allow more')
-    await step($, 'high')
-    expect((await chipText(ui, 'effort_default'))).toBe('● high · allow more')
-    await step($, 'low', 'agent-1')
-    expect((await chipText(ui, 'effort_default'))).toBe('● high · allow more')
-    await $.command.run({ command: 'effort', args: 'max' } as never)
-    expect((await chipText(ui, 'effort_default'))).toBe('● max · allow more')
-  })
-
+describe('band: reading the facts', () => {
   test('the band refreshes every 30 s and after a main-loop turn', async ($, on) => {
     const w = world(on)
     const clock = w.clock
@@ -621,11 +1035,10 @@ describe('band: chips and the one-click bypass (M3)', () => {
     w.savings = SAVINGS_USD.replace('\t46.2\t', '\t50.25\t')
     await clock.advance(30_000)
     expect(w.bandReads()).toBe(n + 1)
-    expect(await ui.find({ type: 'Text', text: /saved since 8 Oct ~\$50\.25 est\./ })).toBeDefined()
+    expect(await lineText(ui)).toBe('aionas saved ~$50.25 since 8 Oct ›')
     await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
     await clock.settle()
     expect(w.bandReads()).toBe(n + 2)
-    // ...and again 20 s later, once the handoff timer had time to arm.
     await clock.advance(20_000)
     expect(w.bandReads()).toBe(n + 3)
   })
@@ -647,330 +1060,10 @@ describe('band: chips and the one-click bypass (M3)', () => {
     w.surfaces = []
     await $.session.start({ cwd: '/tmp', surface: null, isInteractive: false })
     const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect(await ui.find({ key: 'aionas-more' })).toBeDefined()
+    expect(await ui.find({ key: 'aionas-open' })).toBeDefined()
     const n = w.bandReads()
     await w.clock.advance(30_000)
     expect(w.bandReads()).toBe(n + 1)
-  })
-
-  test('context at compact_at shows the warning row with /compact; never pressed for you; isWorking hides it; Later waits 50K', async ($, on) => {
-    const w = world(on)
-    let compacts = 0
-    on('command.run', { command: 'compact' }, () => {
-      compacts += 1
-      return { text: 'compacted' }
-    })
-    w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 }
-    await start($)
-    await measure($, 150000)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
-      await ui.unmount()
-    }
-    await measure($, 214000)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(
-        await ui.find({ type: 'Text', text: '▲ Context 214K of 1M. Compact recommended. Idle 55 min → a handoff doc is written.' }),
-      ).toBeDefined()
-      expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-      expect(compacts).toBe(0)
-      await ui.press({ key: 'aionas-more' })
-      expect((await chipText(ui, 'handoff'))).toContain('● handoff · 214K')
-      expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-      await ui.press({ key: 'aionas-less' })
-      await ui.unmount()
-
-      const working = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, isWorking: true } })
-      expect(await working.find({ key: 'aionas-compact' })).toBeUndefined()
-      expect(await working.find({ key: 'aionas-later' })).toBeDefined()
-      await working.unmount()
-    }
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'aionas-compact' })
-    expect(compacts).toBe(1)
-    // AIO-1022: while it is pending the button is a dim label; with no new
-    // size the button returns after a few seconds.
-    expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: 'Compacting…' })).toBeDefined()
-    await w.clock.advance(11_000)
-    expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-    await ui.press({ key: 'aionas-later' })
-    expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
-    await measure($, 250000)
-    expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
-    await measure($, 264000)
-    expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-  })
-
-  test('without handoff on, the idle clause is left out; compact_at comes from the policy', async ($, on) => {
-    const w = world(on)
-    w.compactAt = 'compact_at\t100000\t40'
-    await start($)
-    await measure($, 120000)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await ui.find({ type: 'Text', text: '▲ Context 120K of 1M. Compact recommended.' })).toBeDefined()
-  })
-})
-
-describe('band: /compact once per press, and what it saved (AIO-1022, AIO-1023)', () => {
-  const handoffOn = (w: World) => (w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 })
-  const counts = (w: World): string[][] => w.argv.filter(a => a.includes('--count'))
-  const compactRuns = (on: On): { n: number } => {
-    const r = { n: 0 }
-    on('command.run', { command: 'compact' }, () => {
-      r.n += 1
-      return { text: 'compacted' }
-    })
-    return r
-  }
-  const warn = async ($: any, w: World): Promise<void> => {
-    w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 }
-    await start($)
-    await measure($, 209000)
-  }
-
-  test('four presses give one command.run and one count; "Compacting…" replaces the button on both surfaces', async ($, on) => {
-    const w = world(on)
-    const c = compactRuns(on)
-    await warn($, w)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-      await ui.unmount()
-    }
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    // Four presses at once (the button is still drawn when they arrive), then three more.
-    await Promise.all([1, 2, 3, 4].map(() => ui.press({ key: 'aionas-compact' }).catch(() => undefined)))
-    for (let i = 0; i < 3; i++) await ui.press({ key: 'aionas-compact' }).catch(() => undefined)
-    await w.clock.settle()
-    expect(c.n).toBe(1)
-    expect(counts(w).length).toBe(1)
-    expect(counts(w)[0]?.slice(-3)).toEqual(['--count', 'handoff', 'compact_pressed'])
-    expect(await ui.find({ key: 'aionas-compact' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: 'Compacting…' })).toBeDefined()
-    const term = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await term.find({ type: 'Text', text: 'Compacting…' })).toBeDefined()
-  })
-
-  test('the context size falling draws the line once, the warning row goes, and it is not in saved since install', async ($, on) => {
-    const w = world(on)
-    compactRuns(on)
-    w.savings = SAVINGS_USD.replace('\t3.8\t46.2\t', '\t0\t0\t')
-    await warn($, w)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ type: 'Text', text: /No saving measured yet/ as never })).toBeDefined()
-      await ui.unmount()
-    }
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'aionas-compact' })
-    await w.clock.settle()
-    await measure($, 26000)
-    const line = 'Compacted: 209K → 26K tokens, about 183K fewer tokens on each next turn'
-    for (const surface of SURFACES) {
-      const u = await $.ui.mount({ ...BAND, surface })
-      expect(await u.find({ type: 'Text', text: line })).toBeDefined()
-      expect(await u.find({ key: 'aionas-warning' })).toBeUndefined()
-      // The tracked methods' figure is untouched: no "No saving measured yet", no figure from the action.
-      expect(textOf(await u.drawn())).not.toContain('No saving measured yet')
-      expect(textOf(await u.drawn())).not.toContain('$')
-      await u.unmount()
-    }
-    // Once per action: a later reading does not add a second line.
-    await measure($, 40000)
-    expect(textOf(await ui.drawn()).split('Compacted:').length).toBe(2)
-    expect(counts(w).length).toBe(1)
-  })
-
-  test('a failed /compact gives the button back and counts nothing', async ($, on) => {
-    const w = world(on)
-    on('command.run', { command: 'compact' }, () => {
-      throw new Error('refused')
-    })
-    await warn($, w)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'aionas-compact' })
-    await w.clock.settle()
-    expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-    expect(counts(w).length).toBe(0)
-    expect(w.toasts.at(-1)).toMatch(/did not run/)
-  })
-
-  test('context still above compact_at after the run: the button returns, and a second press runs again', async ($, on) => {
-    const w = world(on)
-    const c = compactRuns(on)
-    await warn($, w)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'aionas-compact' })
-    await w.clock.advance(10_500)
-    expect(await ui.find({ key: 'aionas-compact' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /Compacted:/ as never })).toBeUndefined()
-    await ui.press({ key: 'aionas-compact' })
-    expect(c.n).toBe(2)
-  })
-
-  test('a /compact the person types is not counted and draws no line', async ($, on) => {
-    const w = world(on)
-    compactRuns(on)
-    await warn($, w)
-    await $.command.run({ command: 'compact' })
-    await measure($, 26000)
-    expect(counts(w).length).toBe(0)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await ui.find({ type: 'Text', text: /Compacted:/ as never })).toBeUndefined()
-  })
-
-  test('handoff in the terminal: the new conversation\'s first size draws the line; the desktop says it starts without the old size', async ($, on) => {
-    const w = world(on)
-    handoffOn(w)
-    on('command.run', { command: 'clear' }, () => {
-      w.sessionId = 'sess-test-2'
-      return { text: '' }
-    })
-    on('prompt.fill', ($, e) => ({ isFilled: true, text: e.text, cursor: e.text.length }) as never)
-    w.handoff = `handoff\tdelivered\t0\t${T0 - 60}\t1`
-    await start($)
-    await measure($, 209000)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'aionas-handoff-new' })
-    await w.clock.advance(500)
-    await measure($, 12000)
-    expect(await ui.find({ type: 'Text', text: 'New conversation: 209K → 12K tokens, about 197K fewer tokens on each next turn' })).toBeDefined()
-    expect(counts(w).length).toBe(0)
-  })
-
-  test('handoff in the desktop app: this band cannot see the new session, so it says only what it left behind', async ($, on) => {
-    const w = world(on)
-    handoffOn(w)
-    w.handoff = `handoff\tdelivered\t0\t${T0 - 60}\t1`
-    await start($)
-    await measure($, 209000)
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    await ui.press({ key: 'aionas-handoff-new' })
-    await w.clock.settle()
-    expect(await ui.find({ type: 'Text', text: "Continued in a new conversation: it starts without this chat's 209K tokens." })).toBeDefined()
-  })
-})
-
-describe('band: the handoff row (AIO-874)', () => {
-  const handoffOn = (w: World) => (w.methods.handoff = { ...(w.methods.handoff as M), state: 'on', active: 1 })
-
-  test('idle above the threshold: minutes left until the doc, and Done stops it', async ($, on) => {
-    const w = world(on)
-    handoffOn(w)
-    w.handoff = `handoff\tarmed\t${T0 + 42 * 60 + 10}\t0\t0`
-    await start($)
-    await measure($, 214000)
-    for (const surface of SURFACES) {
-      const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await ui.find({ type: 'Text', text: '◷ Handoff doc in 43 min if this chat stays idle.' })).toBeDefined()
-      // The warning row no longer says a fixed idle time while the row counts.
-      expect(await ui.find({ type: 'Text', text: '▲ Context 214K of 1M. Compact recommended.' })).toBeDefined()
-      expect(textOf(await cardOf(ui, 'handoff_done', surface))).toContain(surface === 'desktop' ? 'A new message here takes it back' : 'Writes no handoff doc')
-      await ui.unmount()
-    }
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    w.now += 15 * 60
-    await w.clock.advance(15_000)
-    expect(await ui.find({ type: 'Text', text: '◷ Handoff doc in 28 min if this chat stays idle.' })).toBeDefined()
-    await ui.press({ key: 'aionas-handoff-done' })
-    await w.clock.settle()
-    expect(scriptRuns(w, 'hooks/handoff-wake.sh').at(-1)?.slice(-2)).toEqual(['end', 'sess-test-1'])
-    expect(w.toasts.at(-1)).toMatch(/^Done: no handoff doc/)
-    expect(await ui.find({ key: 'aionas-handoff' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: '▲ Context 214K of 1M. Compact recommended.' })).toBeDefined()
-  })
-
-  test('a timer of an older version (no deadline) counts down from its arm time + the idle minutes', async ($, on) => {
-    const w = world(on)
-    handoffOn(w)
-    w.handoff = `handoff\tarmed\t0\t0\t0\t${T0 - 5 * 60}`
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect(await ui.find({ type: 'Text', text: '◷ Handoff doc in 50 min if this chat stays idle.' })).toBeDefined()
-  })
-
-  test('a reloaded module whose session.start has not run still reads with this session id', async ($, on) => {
-    const w = world(on)
-    const r = await $.command.run({ command: 'aionas-done', args: '' } as never)
-    expect((r as any).text).toMatch(/^Done: no handoff doc/)
-    expect(scriptRuns(w, 'hooks/handoff-wake.sh').at(-1)?.slice(-2)).toEqual(['end', 'sess-test-1'])
-  })
-
-  test('/aionas-done does the same without a model turn', async ($, on) => {
-    const w = world(on)
-    await start($)
-    const r = await $.command.run({ command: 'aionas-done', args: '' } as never)
-    expect((r as any).text).toMatch(/^Done: no handoff doc/)
-    expect(scriptRuns(w, 'hooks/handoff-wake.sh').at(-1)?.slice(-2)).toEqual(['end', 'sess-test-1'])
-  })
-
-  test('after the doc: minutes left until cold; once cold, continue in a new conversation', async ($, on) => {
-    const w = world(on)
-    handoffOn(w)
-    const commands: string[] = []
-    const fills: string[] = []
-    on('command.run', { command: 'clear' }, () => {
-      commands.push('clear')
-      return { text: '' }
-    })
-    on('prompt.fill', ($, e) => {
-      fills.push(e.text)
-      return { isFilled: true, text: e.text, cursor: e.text.length } as never
-    })
-    w.handoff = `handoff\tdelivered\t0\t${T0 + 30 * 60}\t1`
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await ui.find({ type: 'Text', text: '◷ Handoff doc written. This chat goes cold in 30 min.' })).toBeDefined()
-    expect(await ui.find({ key: 'aionas-handoff-new' })).toBeUndefined()
-    w.now += 30 * 60
-    await w.clock.advance(15_000)
-    expect(await ui.find({ type: 'Text', text: '◷ This chat is cold: going on here reads all of it again.' })).toBeDefined()
-    expect(textOf(await cardOf(ui, 'handoff_new', 'terminal'))).toContain('This one is kept')
-    await ui.press({ key: 'aionas-handoff-new' })
-    await w.clock.settle()
-    expect(commands).toEqual(['clear'])
-    expect(fills).toEqual(['Continue the work described in the handoff document /h/handoff-sess-test-1.md. Read it fully first.'])
-    expect(w.toasts.at(-1)).toBe('New conversation: press Enter to start it. The old one is kept: /resume sess-test-1 goes back to it.')
-  })
-
-  test('in the desktop app, continue opens a session of its own through the app link; this one stays', async ($, on) => {
-    const w = world(on)
-    handoffOn(w)
-    let clears = 0
-    on('command.run', { command: 'clear' }, () => {
-      clears += 1
-      return { text: '' }
-    })
-    w.handoff = `handoff\tdelivered\t0\t${T0 - 60}\t1`
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect(textOf(await cardOf(ui, 'handoff_new', 'desktop'))).toContain('This one is kept')
-    await ui.press({ key: 'aionas-handoff-new' })
-    await w.clock.settle()
-    const opened = scriptRuns(w, 'hooks/handoff-wake.sh').at(-1) as string[]
-    expect(opened.slice(-2, -1)).toEqual(['open-app'])
-    const url = new URL(opened.at(-1) as string)
-    expect(url.protocol + url.host + url.pathname).toBe('claude:code/new')
-    expect(url.searchParams.get('q')).toBe('Continue the work described in the handoff document /h/handoff-sess-test-1.md. Read it fully first.')
-    expect(url.searchParams.get('folder')).toBe('/work/my repo')
-    expect(clears).toBe(0)
-    expect(w.toasts.at(-1)).toMatch(/^A new session opened with the handoff doc/)
-  })
-
-  test('no doc yet, handoff off, or done: no row', async ($, on) => {
-    const w = world(on)
-    w.handoff = `handoff\tdelivered\t0\t${T0 + 600}\t0`
-    handoffOn(w)
-    await start($)
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await ui.find({ key: 'aionas-handoff' })).toBeUndefined()
-    w.handoff = `handoff\tarmed\t${T0 + 600}\t0\t0`
-    w.methods.handoff = { ...(w.methods.handoff as M), active: 0 }
-    await w.clock.advance(30_000)
-    expect(await ui.find({ key: 'aionas-handoff' })).toBeUndefined()
   })
 })
 
@@ -1235,10 +1328,12 @@ describe('subagent_sonnet', () => {
 describe('limit guard (AIO-1083)', () => {
   const R5 = T0 + 7200 // 12:00Z = 15:00 on the fixture's UTC+3 clock
   const lim = (level: string, pct: number, source = 'five_hour', reset = R5) => `limit\t${level}\t${source}\t${pct}\t${reset}`
-  const LIMIT_ROW = 'aionas-limit'
+  // The one alert row (AIO-1150): what, then the action; the guard's reason
+  // is the hover.
+  const LIMIT_ROW = 'aionas-alert'
   const rowText = async (ui: any): Promise<string | undefined> => {
     const n = await ui.find({ key: LIMIT_ROW })
-    return n === undefined ? undefined : textOf(n)
+    return n === undefined ? undefined : shown(n)
   }
   const spawned = (on: On, w: World, models: (string | undefined)[], asked: (string | undefined)[]) =>
     on('agent.spawn', ($, e) => {
@@ -1278,7 +1373,8 @@ describe('limit guard (AIO-1083)', () => {
     await start($)
     for (const surface of SURFACES) {
       const ui = await $.ui.mount({ ...BAND, surface })
-      expect(await rowText(ui)).toBe('▲ 5-hour window 82%, resets 15:00 · sub-agents run on Sonnet')
+      expect(await rowText(ui)).toBe('▲ 5-hour window 82% · resets 15:00Switch to Sonnet ›')
+      expect(await tipText(ui, 'aionas-alert-head', surface)).toContain('Sub-agents run on Sonnet until then')
     }
     await $.agent.spawn({ prompt: 'one' })
     await $.agent.spawn({ prompt: 'two', model: 'fable' })
@@ -1301,7 +1397,7 @@ describe('limit guard (AIO-1083)', () => {
     w.limit = lim('warn', 86, 'fable_week', T0 + 3 * 86400)
     await start($)
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await rowText(ui)).toBe('▲ Fable weekly 86%, resets Oct 23 13:00 · sub-agents run on Sonnet')
+    expect(await rowText(ui)).toBe('▲ Fable weekly 86% · resets Oct 23 13:00Switch to Sonnet ›')
   })
 
   test('90 %: one toast suggests /model sonnet; the main model is never changed', async ($, on) => {
@@ -1311,7 +1407,7 @@ describe('limit guard (AIO-1083)', () => {
     spawned(on, w, models, [])
     await start($)
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await rowText(ui)).toBe('▲ 5-hour window 91%, resets 15:00 · sub-agents run on Sonnet · /model sonnet keeps you working (your choice)')
+    expect(await rowText(ui)).toBe('▲ 5-hour window 91% · resets 15:00Switch to Sonnet ›')
     await $.agent.spawn({ prompt: 'one' })
     await $.agent.spawn({ prompt: 'two' })
     const suggestions = w.toasts.filter(t => t.includes('/model sonnet'))
@@ -1416,7 +1512,7 @@ describe('Git Bash on Windows (AIO-905)', () => {
     expect(scripts(w).length).toBeGreaterThan(0)
     expect(new Set(scripts(w))).toEqual(new Set([PF]))
     const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect(await ui.find({ type: 'Text', text: /aionas │ Noa Levi/ })).toBeDefined()
+    expect(await lineText(ui)).toBe('aionas saved ~$46.20 since 8 Oct ›')
     expect(await ui.find({ text: NOT_FOUND })).toBeUndefined()
     await ui.unmount()
     // The one local support record: the path, once.
@@ -1519,7 +1615,7 @@ describe('Git Bash on Windows (AIO-905)', () => {
     for (const surface of SURFACES) {
       const ui = await $.ui.mount({ ...BAND, surface })
       expect(await ui.find({ type: 'Text', text: NOT_FOUND })).toBeDefined()
-      expect(await ui.find({ key: 'aionas-more' })).toBeUndefined()
+      expect(await ui.find({ key: 'aionas-open' })).toBeUndefined()
       await ui.unmount()
     }
     // A command fails soft, still without starting a process.

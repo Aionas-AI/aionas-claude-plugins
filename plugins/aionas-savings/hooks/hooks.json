@@ -1,5 +1,5 @@
 {
-  "description": "aionas-savings: every hook entry of the plugin. Each command runs one script under hooks/; SessionStart entries run in the background and never delay the session. The mod (band, slash commands, effort grant) is hooks/mod.tsx.",
+  "description": "aionas-savings: every hook entry of the plugin. Each command runs one script under hooks/; SessionStart entries run in the background and never delay the session. The mod (band, slash commands, effort grant) is hooks/mod.tsx; it imports the side panel (hooks/panel.tsx) and the usage windows (hooks/usage.tsx).",
   "modules": ["./mod.tsx"],
   "hooks": {
     "SessionStart": [
@@ -21,13 +21,67 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-report.sh\"",
             "async": true,
-            "timeout": 10
+            "timeout": 30
           },
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/script-refresh.sh\"",
             "async": true,
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/health-report.sh\"",
+            "async": true,
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/update-check.sh\"",
+            "async": true,
+            "timeout": 150
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/insights-sync.sh\"",
+            "async": true,
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/inventory-sync.sh\"",
+            "async": true,
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-event.sh\"",
+            "async": true,
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/settings-fix.sh\"",
+            "async": true,
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/leftover-cleanup.sh\"",
+            "async": true,
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/first-scan.sh\"",
+            "async": true,
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/cursor-wrapper-removal.sh\"",
+            "async": true,
+            "timeout": 15
           },
           {
             "type": "command",
@@ -96,6 +150,12 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/counters-flush.sh\"",
             "async": true,
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/cursor-report.sh\"",
+            "async": true,
+            "timeout": 15
           }
         ]
       }
@@ -109,6 +169,18 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/git-event.sh\"",
             "async": true,
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-event.sh\"",
+            "async": true,
+            "timeout": 10
           }
         ]
       }

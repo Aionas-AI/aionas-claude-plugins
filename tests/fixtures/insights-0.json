@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "lang": "en",
+  "as_of": "2026-12-08T06:00:00Z",
+  "window": {"from": "2026-12-01", "to": "2026-12-07", "days": 7},
+  "billing": null,
+  "route": null,
+  "coverage": {"days_with_data": 0, "sessions": 0, "enough": false, "truncated": false},
+  "facts": {"long_chat_days": null, "long_chat_peak_tokens": null, "compactions": null, "turns_total": null},
+  "recommendations": []
+}

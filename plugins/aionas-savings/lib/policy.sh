@@ -165,6 +165,79 @@ aionas_policy_has_capability() {
   awk -F '\t' -v c="$1" '$1 == "C" && $2 == c { f = 1; exit } END { exit f ? 0 : 1 }' "$(aionas_savings_dir)/policy.cache" 2>/dev/null
 }
 
+# --- Savings prompts (AIO-1169, wave 34.1) ------------------------------------
+# The gateway keeps every "how to act" prompt in its savings catalog; its
+# policy answer lists only {prompt_id, version, section} (Q rows) and the
+# capability savings_prompts, never the text. The plugin has no prompt of its
+# own (Tal 2026-12-08): no gateway, no capability or no entry, no prompt.
+
+# aionas_policy_prompts: print "<section> <prompt_id> <s|n> <version>" (tab
+# separated) for each prompt the gateway serves this person now. Prints nothing
+# (exit 1) when the computer is not enrolled, has no valid gateway, or the last
+# good answer did not list savings_prompts. Reads the current cache, never a
+# session's pin: it is about the gateway now.
+aionas_policy_prompts() {
+  aionas_enroll_has_alias || return 1
+  aionas_enroll_gateway >/dev/null 2>&1 || return 1
+  aionas_policy_has_capability savings_prompts || return 1
+  awk -F '\t' '$1 == "Q" && NF == 5 { print $2 "\t" $3 "\t" $4 "\t" $5 }' "$(aionas_savings_dir)/policy.cache" 2>/dev/null
+}
+
+# aionas_policy_prompt PROMPT_ID: print "<s|n> <version>" (tab separated) of
+# that prompt, from aionas_policy_prompts. Exit 1 when it is not served.
+aionas_policy_prompt() {
+  case "${1:-}" in '' | *[!a-z0-9_.-]*) return 2 ;; esac
+  aionas_policy_prompts | awk -F '\t' -v id="$1" '$2 == id { print $3 "\t" $4; f = 1; exit } END { exit f ? 0 : 1 }'
+}
+
+# --- Rollout switches (AIO-1151, W34-14, W34-15) ------------------------------
+# The four behaviors that change something on the computer. Each follows the
+# gateway's answer for this person (W34-15: on by default for new organizations,
+# off for organizations that existed at the upgrade, until turned on): the switch is ON
+# only when ALL of these hold, else it is off (fail closed):
+#   - the computer is enrolled (a well-formed alias);
+#   - the last good policy answer listed the capability plugin_rollout (an
+#     older gateway lists none: every switch is off there);
+#   - that answer had "rollout": {"<switch>": true} (an R <switch> 1 row);
+#   - that answer is at most 48 hours old (a stale cache turns every switch
+#     off: a switch turned off on the gateway stops at the next good fetch,
+#     and a computer that cannot reach the gateway stops after 48 hours).
+# It reads the CURRENT cache, never a session's pin, so a switch turned off
+# applies from the next policy fetch (at most an hour), not the next session.
+# Nothing else in the plugin reads "rollout" from policy.json.
+AIONAS_ROLLOUT_SWITCHES="settings_fix leftover_cleanup cursor_wrapper_removal auto_update_off"
+AIONAS_ROLLOUT_MAX_AGE=172800
+
+# aionas_is_rollout_switch NAME: exit 0 for one of the four switch ids.
+aionas_is_rollout_switch() {
+  case " $AIONAS_ROLLOUT_SWITCHES " in *" ${1:-x} "*) return 0 ;; esac
+  return 1
+}
+
+# aionas_policy_age: print the seconds since the last good policy fetch (the
+# F row of policy.cache). Exit 1 (prints nothing) when nothing is cached or
+# the row is malformed; a fetch time more than 5 minutes in the future is
+# malformed too (a wrong clock must not keep a cache young forever).
+aionas_policy_age() {
+  _pg_f=$(awk -F '\t' '$1 == "F" { print $2; exit }' "$(aionas_savings_dir)/policy.cache" 2>/dev/null)
+  aionas_is_uint "${_pg_f:-x}" || return 1
+  _pg_now=$(aionas_now)
+  [ "$_pg_f" -le $((_pg_now + 300)) ] || return 1
+  if [ "$_pg_f" -gt "$_pg_now" ]; then echo 0; else echo $((_pg_now - _pg_f)); fi
+}
+
+# aionas_policy_rollout_on SWITCH: exit 0 when the switch is on for this
+# person now (see above), 1 when it is off, 2 for a name outside the four.
+aionas_policy_rollout_on() {
+  aionas_is_rollout_switch "${1:-}" || return 2
+  aionas_enroll_has_alias || return 1
+  aionas_policy_has_capability plugin_rollout || return 1
+  _ro_age=$(aionas_policy_age) || return 1
+  [ "$_ro_age" -le "$AIONAS_ROLLOUT_MAX_AGE" ] || return 1
+  awk -F '\t' -v s="$1" '$1 == "R" && $2 == s && NF == 3 { v = $3 } END { exit v == "1" ? 0 : 1 }' \
+    "$(aionas_savings_dir)/policy.cache" 2>/dev/null
+}
+
 # --- internal -------------------------------------------------------------
 
 _aionas_sid_ok() {

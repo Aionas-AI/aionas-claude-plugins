@@ -7,6 +7,15 @@
 #   O <method> <status> <from epoch|0> <until epoch|0> <id>
 #   C <capability>          (AIO-1077: what the gateway accepts, from
 #                            "capabilities"; an older gateway sends none)
+#   R <switch> <1|0>        (AIO-1151, wave 34: the per-person rollout
+#                            switches, from "rollout"; only a JSON boolean
+#                            counts, anything else is no row = off)
+#   Q <section> <prompt_id> <s|n> <version>
+#                           (AIO-1169, wave 34.1: the savings prompts the
+#                            gateway serves this person, from "prompts" (or
+#                            "savings_prompts"): ids and versions only, never
+#                            the text; the first entry of a section wins, a
+#                            malformed entry is no row)
 # (tab separated; flags are 1/0). Methods outside the catalog and malformed
 # rows are skipped. Exit 2 (write nothing) when there is no methods array.
 BEGIN {
@@ -27,6 +36,14 @@ BEGIN {
     }
   } else if (seg[1] == "capabilities" && np == 2 && t == "s" && v ~ /^[a-z][a-z0-9_]*$/ && length(v) <= 64) {
     if (!(v in capseen)) { capseen[v] = 1; cap[++ncap] = v }
+  } else if (seg[1] == "rollout" && np == 2 && t == "b" && (v == "true" || v == "false") && seg[2] ~ /^[a-z][a-z0-9_]*$/ && length(seg[2]) <= 64) {
+    if (!(seg[2] in roseen)) { roseen[seg[2]] = 1; ro[++nro] = seg[2] }
+    rv[seg[2]] = (v == "true") ? 1 : 0
+  } else if ((seg[1] == "prompts" || seg[1] == "savings_prompts") && np == 3 && seg[2] ~ /^[0-9]+$/) {
+    n = seg[1] "." seg[2]
+    if (!(n in qseen)) { qseen[n] = 1; qi[++nq] = n }
+    if (seg[3] == "version" && (t == "s" || t == "n")) { qv[n] = v; qt[n] = t }
+    else if (t == "s") qf[n, seg[3]] = v
   } else if (seg[1] == "overrides" && np == 3) {
     n = seg[2]; oi[n] = 1; ov[n, seg[3]] = (t == "s") ? v : ""
   }
@@ -55,4 +72,13 @@ END {
     print "O\t" id "\t" st "\t" fr "\t" un "\t" oid
   }
   for (k = 1; k <= ncap; k++) print "C\t" cap[k]
+  for (k = 1; k <= nro; k++) print "R\t" ro[k] "\t" rv[ro[k]]
+  for (k = 1; k <= nq; k++) {
+    n = qi[k]; sec = qf[n, "section"]; id = qf[n, "prompt_id"]; ver = qv[n]
+    if (sec !~ /^[a-z][a-z0-9_]*$/ || length(sec) > 32 || (sec in qsec)) continue
+    if (id !~ /^[a-z0-9][a-z0-9_.-]*$/ || id ~ /\.\./ || length(id) > 64) continue
+    if (ver !~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ || length(ver) > 32) continue
+    qsec[sec] = 1
+    print "Q\t" sec "\t" id "\t" qt[n] "\t" ver
+  }
 }

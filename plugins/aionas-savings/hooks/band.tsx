@@ -1,12 +1,31 @@
-// The aionas mod band above the prompt (wave-24 mod spec §3, §4, §6). Owners:
-// AIO-855, AIO-859. Imported statically by hooks/mod.tsx (a plugin has one
-// hooks module); this file only parses the band's facts and draws them.
+// The aionas mod band above the prompt (wave 34, lane P1a: AIO-1150 band
+// half, AIO-1146 update marker; before it the wave-24 mod spec §3, §4, §6).
+// Imported statically by hooks/mod.tsx; this file only parses the band's
+// facts and draws them.
 //
-// Facts come from `aionas-bypass.sh --band` (numbers and names only; the
-// `me` and `savings` blocks are optional) and the live context from
-// `session.measure`. Nothing here reads a prompt, a reply, tool output or the
-// alias credential, and nothing here sends anything (W24-4, spec §7).
-import type { EngineInterface, RenderInput } from 'claude-code'
+// Minimal and justified (Tal, 2026-12-06): ONE line, the brand, one figure
+// and "›"; the whole line opens the side panel. Anything else shows only with
+// its reason: a method you turned off ("back on"), the higher-effort window,
+// What's new once per version, the update marker, and AT MOST ONE alert row
+// (the 5-hour window > a cold chat > a big chat), whose reason sits in the
+// hover of its action. Every element has a hover text; the hover settings
+// live in one place (HOVER). The band stays English (W34-10).
+//
+// Observe only (W34-3, W34-6): where every method is off for the person or
+// the organization, the line shows what Aionas observes (tokens used today on
+// this computer, the 5-hour window %, the detected seat), never a saving or a
+// potential saving. A figure that is not known is left out, never drawn as 0
+// (F10).
+//
+// Facts come from `aionas-bypass.sh --band` (numbers and names only) and the
+// live context from `session.measure`. Nothing here reads a prompt, a reply,
+// tool output or the alias credential, and nothing here sends anything.
+import type { EngineInterface, RenderChildren, RenderInput } from 'claude-code'
+
+// Every hover setting, in one place (W34-7). delayMs: the wanted wait before
+// a card shows. Engine 2.1.330 has no hover delay and no pointer-enter event,
+// so today a card shows at once; the value is kept for the day it can.
+export const HOVER = { delayMs: 300, maxWidth: 52 } as const
 
 export type Me = { name: string; org: string; role: string; lead: string; computer: string }
 export type Savings = {
@@ -18,10 +37,8 @@ export type Savings = {
   todayTokens: number | null
   sinceTokens: number | null
   sinceDate: string
-  // The potential: what could have been saved in the 30 days before install.
   couldUsd: number | null
   couldTokens: number | null
-  // Whole UTC days since-on covers; 0 on the install day, null without one.
   countedDays: number | null
   asOf: number
 }
@@ -44,6 +61,7 @@ export type HandoffFact = {
   coldAt: number
   hasDoc: boolean
 }
+export type UpdateFactState = 'none' | 'available' | 'installed' | 'failed'
 export type Facts = {
   now: number
   tzOffset: number
@@ -55,6 +73,14 @@ export type Facts = {
   idleMinutes: number
   gatewayHost: string | undefined
   handoff: HandoffFact
+  // Wave 34 (P1a): tokens used today on this computer (null: none counted),
+  // the seat the plan report found, the 5-hour window from the tap, the
+  // running and previous plugin versions, and the update marker's facts.
+  todayTokens: number | null
+  seat: string | undefined
+  usage5h: { pct: number; reset: number } | undefined
+  release: { version: string | undefined; prev: string | undefined; seen: string | undefined }
+  update: { latest: string | undefined; state: UpdateFactState; hasButton: boolean }
 }
 
 // The limit guard's reading (AIO-1083), from `lib/limit-guard.sh state`:
@@ -81,6 +107,14 @@ export const isGuarding = (l: LimitFact | undefined): l is LimitFact & { source:
   l !== undefined && l.source !== undefined && (l.level === 'warn' || l.level === 'suggest' || l.level === 'full')
 export const isSuggesting = (l: LimitFact | undefined): boolean => l !== undefined && (l.level === 'suggest' || l.level === 'full')
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// The local wall-clock time of an epoch, as this computer shows it.
+export const hhmm = (epoch: number, tzOffset: number): string => {
+  const d = new Date((epoch + tzOffset) * 1000)
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+}
+
 // "15:00" today, "Oct 23 15:00" another day, in this computer's time (UTC
 // when the offset is not known).
 export const resetLabel = (reset: number, now: number, tzOffset: number | undefined): string => {
@@ -92,14 +126,6 @@ export const resetLabel = (reset: number, now: number, tzOffset: number | undefi
 }
 const limitName = (l: LimitFact): string => (l.source === 'fable_week' ? "Fable's weekly limit" : '5-hour window')
 
-// The band's row: "5-hour window 82%, resets 15:00", then what the guard does.
-export const limitLine = (l: LimitFact, now: number, tzOffset: number | undefined): string | undefined => {
-  if (!isGuarding(l)) return undefined
-  const head = `▲ ${l.source === 'fable_week' ? 'Fable weekly' : '5-hour window'} ${l.pct}%, resets ${resetLabel(l.reset, now, tzOffset)}`
-  if (l.level === 'warn') return `${head} · sub-agents run on Sonnet`
-  return `${head} · sub-agents run on Sonnet · /model sonnet keeps you working (your choice)`
-}
-
 // The one toast at 90 %: a suggestion, never a switch.
 export const limitToast = (l: LimitFact, now: number, tzOffset: number | undefined): string =>
   `Your ${limitName(l)} is at ${l.pct}% (resets ${resetLabel(l.reset, now, tzOffset)}). To keep working, you can switch with /model sonnet. Aionas does not change your main model.`
@@ -109,49 +135,44 @@ export const limitContext = (l: LimitFact, now: number, tzOffset: number | undef
   `Aionas: the person's Claude ${limitName(l)} is at ${l.pct}% and resets at ${resetLabel(l.reset, now, tzOffset)}. Until then sub-agents run on Sonnet and effort stays at high; keep the work focused and avoid long exploratory runs.`
 
 export type Action = { kind: 'bypass' | 'end' | 'xhigh'; method: string }
-export type Chip = {
-  method: string
-  key: string
-  text: string
-  tone: 'on' | 'bypassed' | 'pending' | 'dim' | 'window'
-  action: Action | undefined
-}
 
-// Short chip labels (spec §3.1); cache_alert, seat_fit and cache_guard never
-// get a chip.
-export const CHIP_LABELS: Record<string, string> = {
-  effort_default: 'medium',
-  subagent_sonnet: 'sonnet subagents',
+// The methods' names as the band says them (cache_alert, seat_fit and the
+// required cache_guard are never drawn).
+export const METHOD_NAMES: Record<string, string> = {
+  effort_default: 'medium effort',
+  subagent_sonnet: 'sonnet sub-agents',
   handoff: 'handoff',
-  unused_services: 'unused off',
-  write_minimum: 'write-min',
+  unused_services: 'unused tools off',
+  write_minimum: 'write minimum',
 }
 
-// One plain sentence per chip (what it does), shown in a row under
-// the band while the pointer is on the chip; `window` is the open xhigh
-// window's chip, `saved` the saved-today figure.
-export const TIPS: Record<string, string> = {
-  effort_default: 'New sessions start at medium; high is the most you can pick.',
-  window: 'Sessions you open before the timer ends may go up to xhigh or max.',
-  subagent_sonnet: 'Sub-agents that do not pick a model run on Sonnet.',
-  handoff: 'A long chat left idle gets a note to go on in a new session.',
-  handoff_done: 'Writes no handoff doc for this session. A new message here takes it back.',
-  handoff_new: 'Opens a new conversation that starts from the doc. This one is kept, so you can come back to it.',
-  unused_services: 'Tools unused for 30 days are turned off; /mcp turns one back on.',
-  write_minimum: 'Claude writes only what the task needs.',
-  saved:
-    'An estimate since the first full day after install, net of anything that got worse. On a subscription plan it is not money you were charged.',
+// The seat as the band says it (hooks/plan-report.sh's plan ids).
+export const SEAT_LABELS: Record<string, string> = {
+  pro: 'Pro',
+  max: 'Max',
+  max_5x: 'Max 5x',
+  max_20x: 'Max 20x',
+  team_standard: 'Team standard',
+  team_premium: 'Team premium',
+  enterprise: 'Enterprise',
 }
-const CLICK: Record<Action['kind'], string> = {
-  bypass: 'Click: off for you for 1 hour.',
-  end: 'Click: back on.',
-  xhigh: 'Click: for 10 min, new sessions may go up to xhigh or max.',
+
+// The same, for the narrow band (one id per plan id, kept in step by
+// tests/unit/plan-report.test.sh against lib/claude-account.sh's _pr_plan).
+export const SEAT_SHORT: Record<string, string> = {
+  pro: 'Pro',
+  max: 'Max',
+  max_5x: 'Max 5x',
+  max_20x: 'Max 20x',
+  team_standard: 'Team',
+  team_premium: 'Team+',
+  enterprise: 'Ent.',
 }
-export const tipOf = (c: Chip): string => {
-  const base = `${c.tone === 'dim' ? 'Off now. ' : ''}${TIPS[c.tone === 'window' ? 'window' : c.method] ?? ''}`
-  return c.action === undefined ? base : `${base} ${CLICK[c.action.kind]}`
-}
-export const tipScope = (id: string): string => `aionas-tip-${id}`
+
+// Below these the band never offers Compact, the panel never offers the
+// handoff doc (AIO-1150).
+export const COMPACT_MIN = 150_000
+export const HANDOFF_DOC_MIN = 100_000
 
 const int = (s: string | undefined): number => (s !== undefined && /^[0-9]+$/.test(s) ? Number(s) : 0)
 const name = (s: string | undefined): string => (s === undefined || s === '-' ? '' : s)
@@ -161,9 +182,11 @@ const amount = (s: string | undefined): number | null => {
   const n = Number(s)
   return Number.isFinite(n) ? n : null
 }
+const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]{1,24})?$/
+const version = (s: string | undefined): string | undefined => (s !== undefined && VERSION.test(s) ? s : undefined)
 
 // The lines of `aionas-bypass.sh --band` -> Facts. Unknown or malformed lines
-// are skipped; a missing me/savings line leaves that half out.
+// are skipped; a missing line leaves its half out (an older script).
 export const parseBand = (out: string): Facts => {
   const f: Facts = {
     now: 0,
@@ -174,6 +197,11 @@ export const parseBand = (out: string): Facts => {
     idleMinutes: 55,
     gatewayHost: undefined,
     handoff: { status: undefined, due: 0, coldAt: 0, hasDoc: false },
+    todayTokens: null,
+    seat: undefined,
+    usage5h: undefined,
+    release: { version: undefined, prev: undefined, seen: undefined },
+    update: { latest: undefined, state: 'none', hasButton: false },
   }
   let armedAt = 0
   for (const line of out.split('\n')) {
@@ -203,7 +231,7 @@ export const parseBand = (out: string): Facts => {
           }
         break
       case 'method':
-        if (p.length === 9 && (p[1] ?? '') in CHIP_LABELS && (p[2] === 'on' || p[2] === 'off'))
+        if (p.length === 9 && (p[1] ?? '') in METHOD_NAMES && (p[2] === 'on' || p[2] === 'off'))
           f.methods.push({
             id: p[1] as string,
             state: p[2],
@@ -238,6 +266,26 @@ export const parseBand = (out: string): Facts => {
       case 'gateway_host':
         f.gatewayHost = p[1] !== undefined && p[1] !== '-' && p[1] !== '' ? p[1].toLowerCase() : undefined
         break
+      case 'observe':
+        f.todayTokens = /^[0-9]{1,13}$/.test(p[1] ?? '') && Number(p[1]) > 0 ? Number(p[1]) : null
+        break
+      case 'seat':
+        f.seat = (p[1] ?? '') in SEAT_LABELS ? p[1] : undefined
+        break
+      case 'usage5h':
+        f.usage5h = /^[0-9]{1,3}$/.test(p[1] ?? '') && int(p[2]) > 0 ? { pct: Number(p[1]), reset: int(p[2]) } : undefined
+        break
+      case 'whatsnew':
+        f.release = { version: version(p[1]), prev: version(p[2]), seen: version(p[3]) }
+        break
+      case 'update':
+        f.update = {
+          latest: version(p[1]),
+          state: p[2] === 'available' || p[2] === 'installed' || p[2] === 'failed' ? p[2] : 'none',
+          hasButton: p[3] === '1',
+        }
+        if (f.update.latest === undefined) f.update.state = 'none'
+        break
     }
   }
   // A timer of an older version writes no deadline: it is the arm time plus
@@ -247,22 +295,18 @@ export const parseBand = (out: string): Facts => {
   return f
 }
 
-// 950 -> "950", 61000 -> "61K", 1400000 -> "1.4M", 1000000 -> "1M".
+// 950 -> "950", 61000 -> "61K", 1400000 -> "1.4M", 1894400000 -> "1.9B".
 export const fmtTokens = (n: number): string => {
   if (n < 1000) return String(Math.max(0, Math.round(n)))
-  if (n < 1_000_000) return `${Math.round(n / 1000)}K`
-  return `${String(Math.round(n / 100_000) / 10)}M`
+  if (n < 999_500) return `${Math.round(n / 1000)}K`
+  const m = Math.round(n / 100_000) / 10
+  if (m < 1000) return `${String(m)}M`
+  return `${String(Math.round(n / 100_000_000) / 10)}B`
 }
 
 // Never a negative amount: no saving is drawn as a dash, never "-$".
 export const fmtUsd = (v: number | null, approx: '~' | '≈ ' = '~'): string =>
   v === null || v <= 0 ? '—' : `${approx}$${v.toFixed(2)}`
-
-// The local wall-clock time of an epoch, as this computer shows it.
-export const hhmm = (epoch: number, tzOffset: number): string => {
-  const d = new Date((epoch + tzOffset) * 1000)
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
-}
 
 export const mss = (seconds: number): string => {
   const s = Math.max(0, Math.floor(seconds))
@@ -297,153 +341,121 @@ export const routeOf = (baseUrl: string | undefined, gatewayHost: string | undef
   }
 }
 
-// One chip per client method the person has, in the band's order (§3.3).
-export const chipsOf = (
-  f: Facts,
-  opts: { isFull: boolean; sessionLevel: string | undefined; contextTokens: number },
-): Chip[] =>
-  f.methods.map(m => {
-    const base = m.id === 'effort_default' ? (opts.sessionLevel ?? CHIP_LABELS.effort_default) : (CHIP_LABELS[m.id] as string)
-    const key = `aionas-chip-${m.id}`
-    const chip = (text: string, tone: Chip['tone'], action?: Action['kind']): Chip => ({
-      method: m.id,
-      key,
-      text,
-      tone,
-      action: action === undefined ? undefined : { kind: action, method: m.id },
-    })
-    if (m.id === 'effort_default' && isWindowOpen(f))
-      return chip(`◆ higher effort allowed · ${mss(f.window.until - f.now)} left`, 'window')
-    if (m.isReleased) return chip(`○ ${base} · released`, 'dim')
-    if (m.state === 'off') return chip(`○ ${base}`, 'dim')
-    if (!m.isActive) {
-      const until = m.bypassUntil > 0 ? ` until ${hhmm(m.bypassUntil, f.tzOffset)}` : ''
-      // Effort is never "bypassed" by a chip (§3.3): display only.
-      return chip(`◌ ${base} · off${until}`, 'bypassed', m.id === 'effort_default' ? undefined : 'end')
-    }
-    if (m.isRequestPending) return chip(`◌ ${base} · request pending`, 'pending')
-    let extra = ''
-    if (opts.isFull) {
-      if (m.id === 'handoff') extra = ` · ${fmtTokens(opts.contextTokens)}`
-      else if (m.id !== 'effort_default' && m.firedToday > 0) extra = ` · ${m.firedToday} today`
-    }
-    // The effort chip's press asks for the window, so it says so (AIO-868).
-    if (m.id === 'effort_default') return chip(`● ${base} · allow more`, 'on', 'xhigh')
-    return chip(`● ${base}${extra}`, 'on', 'bypass')
-  })
+// Observe only (W34-3, W34-6): no method is on for this person (every one off
+// by the organization, or released). A method the person turned off for a
+// while is still on: the band says "off by you" for it.
+export const isObserveOnly = (f: Facts): boolean => f.methods.every(m => m.state === 'off')
 
-// A figure is measured when it is above zero: tokens for a subscription
-// (API value), dollars otherwise. Zero, a regression or no data reads as
-// "No saving measured yet", never as a negative number.
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const dayLabel = (iso: string): string => {
   const m = /^[0-9]{4}-([0-9]{2})-([0-9]{2})$/.exec(iso)
   return m === null ? '' : `${Number(m[2])} ${MONTHS[Number(m[1]) - 1] ?? ''}`
 }
-const isMeasured = (kind: Savings['kind'], usd: number | null, tokens: number | null): boolean =>
-  kind === 'api_value' ? tokens !== null && tokens > 0 : usd !== null && usd > 0
-const figure = (kind: Savings['kind'], usd: number | null, tokens: number | null): { amount: string; tail: string } =>
-  kind === 'api_value'
-    ? { amount: `${fmtTokens(tokens ?? 0)} tokens`, tail: usd !== null && usd > 0 ? ` (${fmtUsd(usd, '≈ ')} API value)` : '' }
-    : { amount: fmtUsd(usd), tail: '' }
-const plain = (x: { amount: string; tail: string }): string => `${x.amount}${x.tail}`
+// A saving is measured when it is above zero: tokens for a subscription (API
+// value), dollars otherwise. Zero, a regression or no data is "no saving
+// yet", never "saved 0" and never a negative number.
+export const isSaved = (s: Savings): boolean =>
+  s.kind === 'api_value' ? s.sinceTokens !== null && s.sinceTokens > 0 : s.sinceUsd !== null && s.sinceUsd > 0
 
-// The potential is shown next to the figure for the first 14 counted days.
-export const potentialLine = (s: Savings): string | undefined => {
-  if (s.countedDays !== null && s.countedDays >= 14) return undefined
-  if (!isMeasured(s.kind, s.couldUsd, s.couldTokens)) return undefined
-  return `potential this month ${plain(figure(s.kind, s.couldUsd, s.couldTokens))}`
-}
+export type Tier = 'wide' | 'mid' | 'narrow'
+// The band fits the column it is drawn in (bodyColumns, in cells).
+export const tierOf = (columns: number): Tier => (columns >= 72 ? 'wide' : columns >= 46 ? 'mid' : 'narrow')
 
-// One line: "saved since 21 Oct <amount><tail>", the amount drawn strong.
-//
-// AIO-1023: once an action (/compact, the handoff) was taken in this session
-// its own line says what it did, so the "No saving measured yet" text is not
-// drawn then: the figure here is only the tracked methods', and "saved since
-// install" never includes an action.
-export const savedParts = (s: Savings, hasAction = false): { lead: string; amount: string; tail: string } => {
-  const potential = potentialLine(s)
-  const more = potential === undefined ? '' : ` · ${potential}`
-  if (!isMeasured(s.kind, s.sinceUsd, s.sinceTokens)) {
-    if (hasAction) return { lead: potential ?? '', amount: '', tail: '' }
-    return { lead: 'No saving measured yet', amount: '', tail: more }
+// The release notes of one version (lib/changelog.sh through
+// commands/aionas-update.sh --notes): English items, Hebrew items when the
+// CHANGELOG has them (the band shows English).
+export type Notes = { version: string; items: string[]; he: string[] }
+export const parseNotes = (out: string): Notes | undefined => {
+  let v: string | undefined
+  const items: string[] = []
+  const he: string[] = []
+  for (const line of out.split('\n')) {
+    const p = line.split('\t')
+    if (p[0] === 'version') v = version(p[1])
+    else if (p[0] === 'item' && (p[1] ?? '') !== '') items.push(p[1] as string)
+    else if (p[0] === 'he' && (p[1] ?? '') !== '') he.push(p[1] as string)
   }
-  const f = figure(s.kind, s.sinceUsd, s.sinceTokens)
-  const since = dayLabel(s.sinceDate)
-  return { lead: since === '' ? 'saved ' : `saved since ${since} `, amount: f.amount, tail: `${f.tail} est.${more}` }
+  return v === undefined ? undefined : { version: v, items, he }
 }
 
-export const savedLine = (s: Savings, hasAction = false): string => {
-  const p = savedParts(s, hasAction)
-  return `${p.lead}${p.amount}${p.tail}`
+export type UpdateView = {
+  latest: string
+  state: 'available' | 'updating' | 'installed' | 'failed'
+  hasButton: boolean
+  notes: Notes | undefined
 }
+export type WhatsNewView = { version: string; isOpen: boolean; notes: Notes | undefined }
 
-// The full view: the cumulative figure with its counted days, today, the
-// potential, and when the server computed it.
-export const savedFull = (s: Savings, tzOffset: number, hasAction = false): string => {
-  const parts: string[] = []
-  if (isMeasured(s.kind, s.sinceUsd, s.sinceTokens)) {
-    const since = dayLabel(s.sinceDate)
-    const days = s.countedDays !== null && s.countedDays > 0 ? ` (${s.countedDays} ${s.countedDays === 1 ? 'day' : 'days'})` : ''
-    const head = since === '' ? 'saved' : `saved since ${since}`
-    parts.push(`${head}${days} ${plain(figure(s.kind, s.sinceUsd, s.sinceTokens))}`)
-    if (isMeasured(s.kind, s.todayUsd, s.todayTokens)) parts.push(`today ${plain(figure(s.kind, s.todayUsd, s.todayTokens))}`)
-  } else if (!hasAction) parts.push('No saving measured yet')
-  const potential = potentialLine(s)
-  if (potential !== undefined) parts.push(potential)
-  if (parts.length === 0) return ''
-  parts.push('estimated')
-  if (s.asOf > 0) parts.push(`updated ${hhmm(s.asOf, tzOffset)}`)
-  return parts.join(' · ')
-}
+// Every text the band shows and every hover text, in one place. The exact
+// first-day copy is Tal's (KICKOFF open item); drafts here.
+export const STRINGS = {
+  noSaving: 'no saving yet',
+  offByOrg: { wide: 'savings off by your organization', mid: 'savings off by your organization', narrow: 'observing' },
+  brandTip: (who: string) => `Aionas on this computer (${who}). Press anywhere on this line to open the panel.`,
+  openTip: 'Open the panel: your numbers, this chat, recommendations and the methods.',
+  noSavingTip: 'Nothing saved yet: the first figure shows after the first full day with the savings methods on.',
+  offByOrgTip: 'Your organization has the savings methods off: Aionas only observes, and nothing on this computer is changed.',
+  todayTip:
+    'Tokens Claude Code used today on this computer, counted from your sessions here. Aionas only observes here: nothing on this computer is changed.',
+  fiveHourTip: (pct: number, reset: string) => `How much of your Claude plan's 5-hour window is used: ${pct}%. It resets at ${reset}.`,
+  seatTip: 'Your Claude seat, read from the Claude sign-in on this computer. It sets the size of your 5-hour and weekly windows.',
+  whatsNew: (v: string, t: Tier) => (t === 'narrow' ? ' new' : t === 'mid' ? ` ${v}: what's new` : ` new look in ${v} · see what changed`),
+  whatsNewTip: (v: string) => `Version ${v} arrived on this computer. Press to see what changed. It shows once.`,
+  whatsNewHead: (v: string) => `What's new in ${v}`,
+  whatsNewNone: (v: string) => `Version ${v} is installed. Its notes are in the plugin's CHANGELOG.`,
+  gotIt: 'Got it',
+  offByYou: (n: string, until: string, t: Tier) => (t === 'narrow' ? `${n} off` : until === '' ? `${n} off by you` : `${n} off by you until ${until}`),
+  offByYouTip: (n: string, until: string) =>
+    until === '' ? `You turned ${n} off. It stays off until you turn it back on.` : `You turned ${n} off. It turns back on by itself at ${until}.`,
+  backOn: 'back on',
+  backOnTip: (n: string) => `Turns ${n} back on now.`,
+  pending: (n: string, t: Tier) => (t === 'narrow' ? `${n} asked` : `${n} off · request pending`),
+  pendingTip: (n: string) => `You asked for ${n} to be off. Your org admin or lead decides; it applies from your next session once approved.`,
+  window: (left: string, t: Tier) => (t === 'narrow' ? `xhigh ${left}` : `higher effort allowed · ${left} left`),
+  windowTip: 'Sessions you open before the timer ends may go up to xhigh or max with /effort.',
+  updateAvailable: (v: string, t: Tier) => (t === 'narrow' ? v : `Update available · ${v}`),
+  updateButton: 'Update ›',
+  updateTip: (v: string) => `Version ${v} is ready. Press Update to install it; the current version keeps working.`,
+  updating: 'Updating…',
+  updatingTip: (v: string) => `Installing ${v} with Claude Code. The current version keeps working meanwhile.`,
+  installed: (v: string, t: Tier) => (t === 'wide' ? `${v} installed · restart Claude to use it` : 'restart to apply'),
+  installedTip: (v: string) => `${v} is installed. It starts working the next time you open Claude.`,
+  failed: (t: Tier) => (t === 'narrow' ? 'update failed' : 'update failed · this version keeps working'),
+  failedTip: 'The update did not finish. This version keeps working; press Update to try again.',
+  compactTip: (n: number) =>
+    `Every turn re-reads all ${fmtTokens(n)} tokens of this chat. Compacting brings it to about 40K, so each next turn is about ${fmtTokens(Math.max(0, n - 40_000))} lighter.`,
+  bigChatTip: (n: number) => `This chat is ${fmtTokens(n)} tokens long, and every turn sends all of it again. Shown from 150K.`,
+  newChatTip: (n: string) =>
+    `Opens a new conversation from the handoff doc already written for this chat: it starts from about 3K tokens. Going on here re-reads all ${n}. This chat is kept, so you can come back to it.`,
+  coldTip: (m: number, n: string) => `This chat has been idle for ${m} minutes, so its cache expired. The next message pays to read all ${n} again.`,
+  sonnetTip: (l: LimitFact, reset: string) =>
+    l.source === 'fable_week'
+      ? `Fable's weekly limit is at ${l.pct}% and resets ${reset}. Sonnet does not count against it, so you can keep working until then. Aionas never changes your model by itself.`
+      : `Your 5-hour window is at ${l.pct}% and resets at ${reset}. Sonnet uses less of it, so you can keep working until then. Aionas never changes your model by itself.`,
+  limitTip: (l: LimitFact, reset: string) =>
+    `Your Claude ${limitName(l)} is ${l.pct}% used. It resets ${l.source === 'fable_week' ? '' : 'at '}${reset}. Sub-agents run on Sonnet until then. Aionas shows this from 80%.`,
+  sonnetToast: 'To switch, type /model sonnet. Aionas never changes your model by itself.',
+  handoffDue: (m: number, t: Tier) => (t === 'narrow' ? `◷ doc in ${m} min` : `◷ handoff doc in ${m} min if idle`),
+  handoffDueTip: 'A long chat left idle gets a handoff doc, so you can go on in a new chat. "Done" writes none for this chat; a new message here takes it back.',
+  handoffDone: 'Done with this chat',
+  handoffDoneTip: 'Writes no handoff doc for this session. A new message here takes it back.',
+  handoffWarm: (m: number, t: Tier) => (t === 'narrow' ? `◷ cold in ${m} min` : `◷ handoff doc written · cold in ${m} min`),
+  handoffWarmTip: 'The handoff doc for this chat is written. When the chat goes cold, the band offers a new chat that starts from it.',
+} as const
 
 const cells = (s: string): number => [...s].length
 
-export type OneLine = { who: string; saved: string | undefined; chips: Chip[]; more: number }
-
-// The one line (M1), fitted to `columns` (§3.1): drop the computer name, then
-// the org, then the chips past the fourth (as "+N"). The name, saved-today
-// and More always stay.
-export const fitOneLine = (f: Facts, route: string, chips: Chip[], columns: number, hasAction = false): OneLine => {
-  const whoOf = (org: boolean, computer: boolean): string =>
-    f.me === undefined
-      ? route
-      : [f.me.name, org ? f.me.org : '', computer ? f.me.computer : '', route].filter(x => x !== '').join(' · ')
-  const savedText = f.savings === undefined ? '' : savedLine(f.savings, hasAction)
-  const saved = savedText === '' ? undefined : savedText
-  const width = (l: OneLine): number => {
-    let w = cells(`aionas │ ${l.who} │ `) + (l.saved === undefined ? 0 : cells(l.saved) + 3)
-    for (const c of l.chips) w += cells(c.text) + (c.action === undefined ? 1 : 5)
-    if (l.more > 0) w += cells(`+${l.more}`) + 1
-    return w + cells('[ More ]')
+// The words of `text` in lines of at most `width` cells.
+export const wrapLines = (text: string, width: number): string[] => {
+  const out: string[] = []
+  let cur = ''
+  for (const word of text.split(' ')) {
+    if (cur !== '' && cells(cur) + 1 + cells(word) > width) {
+      out.push(cur)
+      cur = word
+    } else cur = cur === '' ? word : `${cur} ${word}`
   }
-  const tries: OneLine[] = [
-    { who: whoOf(true, true), saved, chips, more: 0 },
-    { who: whoOf(true, false), saved, chips, more: 0 },
-    { who: whoOf(false, false), saved, chips, more: 0 },
-    { who: whoOf(false, false), saved, chips: chips.slice(0, 4), more: Math.max(0, chips.length - 4) },
-  ]
-  return tries.find(l => width(l) <= columns) ?? (tries[tries.length - 1] as OneLine)
-}
-
-export type View = {
-  facts: Facts
-  route: 'gateway' | 'subscription'
-  isFull: boolean
-  isWorking: boolean
-  columns: number
-  sessionLevel: string | undefined
-  isGranted: boolean
-  contextTokens: number
-  contextWindow: number
-  laterAt: number
-  // AIO-1022: a /compact the band started is pending (the button is a dim
-  // "Compacting…" label meanwhile).
-  isCompacting: boolean
-  // AIO-1023: what the last action taken from the band did (undefined: none).
-  action: ActionResult | undefined
-  // AIO-1083: the limit guard's reading (undefined: none read).
-  limit?: LimitFact | undefined
+  if (cur !== '') out.push(cur)
+  return out
 }
 
 // What /compact or the handoff did, from the band's own context readings
@@ -465,272 +477,366 @@ export const actionLine = (a: ActionResult): string | undefined => {
   return `${head}: ${fmtTokens(a.before)} → ${fmtTokens(a.after)} tokens, about ${fmtTokens(a.before - a.after)} fewer tokens on each next turn`
 }
 
+export type View = {
+  facts: Facts
+  route: 'gateway' | 'subscription'
+  isWorking: boolean
+  columns: number
+  sessionLevel: string | undefined
+  isGranted: boolean
+  contextTokens: number
+  contextWindow: number
+  // AIO-1022: a /compact the band started is pending (a dim "Compacting…").
+  isCompacting: boolean
+  // AIO-1023: what the last action taken from the band did (undefined: none).
+  action: ActionResult | undefined
+  // AIO-1083: the limit guard's reading (undefined: none read).
+  limit?: LimitFact | undefined
+  // The 5-hour window to show in observe only (the mod's own reading, else
+  // the tap's); undefined when not known.
+  fiveHour?: { pct: number; reset: number } | undefined
+  whatsNew?: WhatsNewView | undefined
+  update?: UpdateView | undefined
+}
+
 export type Handlers = {
-  chip: (a: Action) => void
-  more: () => void
-  less: () => void
-  xhigh: () => void
+  open: () => void
+  end: (method: string) => void
   compact: () => void
-  later: () => void
   done: () => void
   newChat: () => void
+  sonnet: () => void
+  update: () => void
+  whatsNew: () => void
+  gotIt: () => void
 }
 
-export const isWarning = (v: View): boolean =>
-  v.contextTokens >= v.facts.compactAt && v.contextTokens >= v.laterAt
+// The one alert row (AIO-1150): limit > cold > big chat; then, quieter, the
+// handoff countdowns. At most one is ever drawn.
+export type AlertKind = 'limit' | 'cold' | 'big' | 'due' | 'warm'
+export const pickAlert = (v: View): AlertKind | undefined => {
+  const f = v.facts
+  const handoff = f.methods.find(m => m.id === 'handoff')
+  const hv = handoff?.isActive === true ? handoffView(f) : undefined
+  if (isGuarding(v.limit)) return 'limit'
+  if (hv === 'cold') return 'cold'
+  if (v.contextTokens >= COMPACT_MIN) return 'big'
+  if (hv === 'due') return 'due'
+  if (hv === 'warm') return 'warm'
+  return undefined
+}
 
-// Tips (AIO-874, measured 2026-10-22). A graphical surface (the desktop app)
-// shows neither a row revealed by a hover scope nor a Button's label, but it
-// shows a card drawn absolute above the band, revealed by the hover of the
-// keyed Box it sits in (the card itself unkeyed: a keyed Box is a scope of its
-// own); showing it moves nothing. The terminal clips the band to its own rows,
-// so there the tip stays the row under the band that a hover scope reveals.
-export const CARD_MAX = 56
-export const cardSize = (text: string): { width: number; rows: number } => {
-  const width = Math.min(CARD_MAX, cells(text) + 4)
-  return { width, rows: Math.ceil(cells(text) / (width - 4)) + 2 }
-}
-// The column each element starts at in a row of `gap`-spaced elements that
-// wraps at `columns`, the first starting at `first`.
-export const startsOf = (widths: number[], first: number, columns: number, gap = 1): number[] => {
-  const out: number[] = []
-  let x = first
-  for (const w of widths) {
-    if (x > 0 && x + w > columns) x = 0
-    out.push(x)
-    x += w + gap
-  }
-  return out
-}
-// Moves a card left as far as it needs to stay inside the band's columns.
-export const cardLeft = (start: number, width: number, columns: number): number => Math.min(0, columns - start - width)
-const chipCells = (c: Chip): number => cells(c.text) + (c.action === undefined ? 0 : 4)
+// The first method the person turned off for a while (or asked to), shown
+// with its way back.
+const deviationOf = (f: Facts): MethodFact | undefined =>
+  f.methods.find(m => m.state === 'on' && !m.isReleased && !m.isActive) ??
+  f.methods.find(m => m.state === 'on' && m.isActive && m.isRequestPending)
 
 // The band's tree for the terminal and the desktop (one tree; the desktop
-// draws it with its own buttons and type sizes).
+// draws it with its own buttons and type sizes). No preview, no sample data:
+// every state comes from the facts.
 export function drawBand($: EngineInterface, e: RenderInput<'AbovePrompt', 'terminal' | 'desktop'>, v: View, on: Handlers) {
   const { Box, Text, Button } = $.ui.resolve(e)
   const f = v.facts
-  const chips = chipsOf(f, { isFull: v.isFull, sessionLevel: v.sessionLevel, contextTokens: v.contextTokens })
-  const handoff = f.methods.find(m => m.id === 'handoff')
-  const doneLine = v.action === undefined ? undefined : actionLine(v.action)
-  const hasAction = doneLine !== undefined
-
+  const tier = tierOf(v.columns)
   const isTerminal = e.surface === 'terminal'
-  // The tip card of element `id` that starts at column `start` (a graphical
-  // surface; the terminal draws tipRow instead).
-  const card = (id: string, text: string, start: number) => {
-    if (isTerminal) return undefined
-    const size = cardSize(text)
-    return (
-      <Box
-        position="absolute"
-        top={-size.rows}
-        left={cardLeft(start, size.width, v.columns)}
-        width={size.width}
-        display="none"
-        hover={{ display: 'flex' }}
-        borderStyle="round"
-        borderDimColor
-        paddingX={1}
-      >
-        <Text key={tipScope(id)}>{text}</Text>
-      </Box>
-    )
-  }
+  const gap = tier === 'narrow' ? 1 : 2
+  const cardWidth = Math.max(20, Math.min(HOVER.maxWidth, v.columns - 2))
 
-  // A chip: its glyph in the state's color beside the Button (a desktop draws
-  // a Button natively and drops its children's colors), on green, off and
-  // bypassed grey; a display-only chip is one Text in that color.
-  const chipEl = (c: Chip, start: number) => {
-    const glyph = c.text.slice(0, 1)
-    const rest = c.text.slice(2)
-    const action = c.action
-    const body =
-      action !== undefined ? (
-        <Box flexDirection="row" columnGap={1}>
-          <Text color={c.tone === 'on' ? 'success' : c.tone === 'pending' ? 'warning' : undefined} dimColor={c.tone === 'bypassed' || c.tone === 'dim'}>
-            {glyph}
-          </Text>
-          <Button key={c.key} label={rest} dimColor={c.tone !== 'on'} onPress={() => on.chip(action)} />
-        </Box>
-      ) : c.tone === 'on' ? (
-        <Text>
-          <Text color="success">{glyph}</Text>
-          {c.text.slice(1)}
-        </Text>
-      ) : c.tone === 'window' ? (
-        <Text color="merged" weight="semibold">
-          {c.text}
-        </Text>
-      ) : c.tone === 'pending' ? (
-        <Text color="warning">{c.text}</Text>
-      ) : (
-        <Text dimColor>{c.text}</Text>
-      )
-    return (
-      <Box key={`aionas-tipat-${c.method}`} hover={isTerminal ? { scope: tipScope(c.method) } : undefined}>
-        {body}
-        {card(c.method, tipOf(c), start)}
-      </Box>
-    )
-  }
-  // The terminal's tips: a row under the band, every tip drawn hidden and the
-  // hovered element's revealed through its scope (as before AIO-874).
-  const tipRow = (key: string, tips: { id: string; text: string }[]) =>
-    isTerminal ? (
-      <Box key={key} flexDirection="column">
-        {tips.map(t => (
-          <Box key={tipScope(t.id)} display="none" hover={{ scope: tipScope(t.id), display: 'flex' }}>
-            <Text dimColor>{t.text}</Text>
-          </Box>
-        ))}
-      </Box>
-    ) : undefined
-  const chipTips = (shown: Chip[]) => [
-    ...(f.savings === undefined ? [] : [{ id: 'saved', text: TIPS.saved as string }]),
-    ...shown.map(c => ({ id: c.method, text: tipOf(c) })),
-  ]
-
-  const chipEls = (shown: Chip[], first: number) => {
-    const at = startsOf(shown.map(chipCells), first, v.columns)
-    return shown.map((c, i) => chipEl(c, at[i] ?? 0))
-  }
-
-  const rows = []
-  if (!v.isFull) {
-    const line = fitOneLine(f, v.route, chips, v.columns, hasAction)
-    const sp = f.savings === undefined ? undefined : savedParts(f.savings, hasAction)
-    const hasSaved = sp !== undefined && `${sp.lead}${sp.amount}${sp.tail}` !== ''
-    const lead = `aionas │ ${line.who}${f.savings === undefined || !hasSaved ? '' : ` │ ${savedLine(f.savings, hasAction)}`} │`
-    rows.push(
-      <Box key="aionas-line" flexDirection="row" flexWrap="wrap" columnGap={1}>
-        <Box key="aionas-tipat-saved" hover={isTerminal ? { scope: tipScope('saved') } : undefined}>
-        <Text>
-          <Text color="claude" weight="bold">
-            aionas
-          </Text>
-          <Text dimColor> │ </Text>
-          {f.me === undefined ? <Text dimColor>{line.who}</Text> : <Text>{f.me.name}</Text>}
-          {f.me !== undefined && line.who !== f.me.name && <Text dimColor>{line.who.slice(f.me.name.length)}</Text>}
-          {sp !== undefined && hasSaved && <Text dimColor> │ </Text>}
-          {sp !== undefined && hasSaved && <Text>{sp.lead}</Text>}
-          {sp !== undefined && hasSaved && (
-            <Text color="success" weight="bold">
-              {sp.amount}
+  // Hover info on every element: a card above it on the desktop (absolute,
+  // moves nothing), a row under the band on the terminal (revealed through
+  // the element's hover scope; the terminal clips the band to its own rows).
+  const termTips: RenderChildren[] = []
+  const tipCard = (key: string, lines: string[]) => (
+    <Box
+      position="absolute"
+      top={-(lines.length + 2)}
+      left={0}
+      width={cardWidth}
+      display="none"
+      hover={{ display: 'flex' }}
+      flexDirection="column"
+      borderStyle="round"
+      borderDimColor
+      backgroundColor="surface-1"
+      paddingX={1}
+    >
+      {lines.map((l, i) => (
+        <Text key={`${key}-tl-${i}`}>{l}</Text>
+      ))}
+    </Box>
+  )
+  const hoverPart = (key: string, child: RenderChildren, tip: string | string[], onPress?: () => void) => {
+    const scope = `aionas-tip-${key}`
+    const lines = typeof tip === 'string' ? wrapLines(tip, cardWidth - 4) : tip.flatMap(t => wrapLines(t, cardWidth - 4))
+    if (isTerminal) {
+      termTips.push(
+        <Box key={scope} flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
+          {(typeof tip === 'string' ? [tip] : tip).map((t, i) => (
+            <Text key={`${scope}-${i}`} dimColor>
+              {t}
             </Text>
-          )}
-          {sp !== undefined && hasSaved && <Text dimColor>{sp.tail}</Text>}
-          <Text dimColor> │</Text>
-        </Text>
-        {f.savings !== undefined && card('saved', TIPS.saved as string, 0)}
-        </Box>
-        {chipEls(line.chips, cells(lead) + 1)}
-        {line.more > 0 && <Text dimColor>+{line.more}</Text>}
-        <Button key="aionas-more" label="More" dimColor onPress={on.more} />
-      </Box>,
-      tipRow('aionas-tips', chipTips(line.chips)),
-    )
-  } else {
-    const me = f.me
-    const who = [
-      me?.name,
-      me?.org,
-      me?.role,
-      me !== undefined && me.lead !== '' ? `lead ${me.lead}` : '',
-      me !== undefined && me.computer !== '' ? `computer ${me.computer}` : '',
-      `via ${v.route}`,
-    ]
-      .filter((x): x is string => x !== undefined && x !== '')
-      .join(' · ')
-    rows.push(
-      <Text key="aionas-who">
-        <Text color="claude" weight="bold">
-          aionas
-        </Text>
-        {'  '}
-        {who}
-      </Text>,
-    )
-    if (f.savings !== undefined && savedFull(f.savings, f.tzOffset, hasAction) !== '')
-      rows.push(
-        <Box key="aionas-tipat-saved" hover={isTerminal ? { scope: tipScope('saved') } : undefined}>
-          <Text key="aionas-saved">{savedFull(f.savings, f.tzOffset, hasAction)}</Text>
-          {card('saved', TIPS.saved as string, 0)}
+          ))}
         </Box>,
       )
-    rows.push(
-      <Box key="aionas-chips" flexDirection="row" flexWrap="wrap" columnGap={1}>
-        {chipEls(chips, 0)}
-      </Box>,
-      tipRow('aionas-tips', chipTips(chips)),
-    )
-    rows.push(
-      <Box key="aionas-buttons" flexDirection="row" columnGap={1}>
-        {!isWindowOpen(f) && <Button key="aionas-xhigh" label="allow higher effort for 10 min" onPress={on.xhigh} />}
-        <Button key="aionas-less" label="Less" dimColor onPress={on.less} />
-      </Box>,
+    }
+    return (
+      <Box key={`${key}-hover`} hover={isTerminal ? { scope } : undefined}>
+        {onPress !== undefined ? (
+          <Button key={key} plain onPress={onPress}>
+            {child}
+          </Button>
+        ) : (
+          child
+        )}
+        {!isTerminal && tipCard(key, lines)}
+      </Box>
     )
   }
 
-  if (isWindowOpen(f)) {
-    const minutes = Math.max(1, Math.ceil((f.window.until - f.now) / 60))
-    const self = !v.isGranted
-      ? 'stays at high or below'
-      : v.sessionLevel === 'xhigh' || v.sessionLevel === 'max'
-        ? `is at ${v.sessionLevel}`
-        : 'may too'
-    rows.push(
-      <Text key="aionas-window" dimColor>
-        sessions you open in the next {String(minutes)} min may use /effort xhigh (Extra) or max · this one {self}
+  // The line: every part opens the panel and has its own hover.
+  const open = on.open
+  const who = [f.me?.name, f.me?.org, `via ${v.route}`].filter((x): x is string => x !== undefined && x !== '').join(' · ')
+  const parts: RenderChildren[] = [
+    hoverPart(
+      'aionas-brand',
+      <Text color="claude" weight="bold">
+        aionas
       </Text>,
+      STRINGS.brandTip(who),
+      open,
+    ),
+  ]
+  if (isObserveOnly(f)) {
+    const known: RenderChildren[] = []
+    if (f.todayTokens !== null)
+      known.push(
+        hoverPart(
+          'aionas-today',
+          <Text>
+            <Text weight="semibold">{fmtTokens(f.todayTokens)}</Text>
+            <Text dimColor>{tier === 'narrow' ? ' today' : ' tokens today'}</Text>
+          </Text>,
+          STRINGS.todayTip,
+          open,
+        ),
+      )
+    if (v.fiveHour !== undefined)
+      known.push(
+        hoverPart(
+          'aionas-5h',
+          <Text>{tier === 'wide' ? `5-hour ${v.fiveHour.pct}%` : `5h ${v.fiveHour.pct}%`}</Text>,
+          STRINGS.fiveHourTip(v.fiveHour.pct, resetLabel(v.fiveHour.reset, f.now, f.tzOffset)),
+          open,
+        ),
+      )
+    // The seat shows in every tier (Claude Desktop is narrow); the narrow one
+    // says it short ("Team std", "Team prem") so the line stays tidy.
+    if (f.seat !== undefined)
+      known.push(hoverPart('aionas-seat', <Text dimColor>{(tier === 'narrow' ? SEAT_SHORT[f.seat] : SEAT_LABELS[f.seat]) ?? ''}</Text>, STRINGS.seatTip, open))
+    if (known.length === 0) known.push(hoverPart('aionas-off-org', <Text dimColor>{STRINGS.offByOrg[tier]}</Text>, STRINGS.offByOrgTip, open))
+    parts.push(...known)
+  } else if (f.savings !== undefined) {
+    const s = f.savings
+    if (!isSaved(s)) {
+      parts.push(hoverPart('aionas-first', <Text dimColor>{STRINGS.noSaving}</Text>, STRINGS.noSavingTip, open))
+    } else {
+      const fig = s.kind === 'api_value' ? (s.sinceTokens === null ? '—' : `${fmtTokens(s.sinceTokens)}${tier === 'narrow' ? '' : ' tokens'}`) : fmtUsd(s.sinceUsd)
+      const since = dayLabel(s.sinceDate)
+      const updated = s.asOf > 0 ? `, updated ${hhmm(s.asOf, f.tzOffset)}` : ''
+      const tip =
+        s.kind === 'api_value'
+          ? `Tokens the savings methods saved${since === '' ? '' : ` since ${since}`}, on all your computers${s.sinceUsd !== null && s.sinceUsd > 0 ? `: about $${s.sinceUsd.toFixed(2)} at API prices` : ''}. An estimate, net of anything that got worse${updated}. On a subscription it is not money you were charged.`
+          : `What the savings methods saved${since === '' ? '' : ` since ${since}`}, on all your computers. An estimate, net of anything that got worse${updated}.`
+      parts.push(
+        hoverPart(
+          'aionas-saved',
+          tier === 'narrow' ? (
+            <Text>
+              <Text color="success" weight="semibold">
+                {fig}
+              </Text>
+              <Text dimColor> saved</Text>
+            </Text>
+          ) : (
+            <Text>
+              <Text dimColor>saved </Text>
+              <Text color="success" weight="semibold">
+                {fig}
+              </Text>
+              {tier === 'wide' && since !== '' && <Text dimColor> since {since}</Text>}
+            </Text>
+          ),
+          tip,
+          open,
+        ),
+      )
+    }
+  }
+  if (v.whatsNew !== undefined)
+    parts.push(
+      hoverPart(
+        'aionas-whatsnew',
+        <Text>
+          <Text color="claude">✦</Text>
+          <Text dimColor>{STRINGS.whatsNew(v.whatsNew.version, tier)}</Text>
+        </Text>,
+        STRINGS.whatsNewTip(v.whatsNew.version),
+        on.whatsNew,
+      ),
     )
+  parts.push(hoverPart('aionas-open', <Text dimColor>›</Text>, STRINGS.openTip, open))
+
+  // A method you turned off: named, with why it is off and the way back.
+  const extras: RenderChildren[] = []
+  const dev = deviationOf(f)
+  if (dev !== undefined) {
+    const n = METHOD_NAMES[dev.id] ?? dev.id
+    if (!dev.isActive) {
+      const until = dev.bypassUntil > 0 ? hhmm(dev.bypassUntil, f.tzOffset) : ''
+      extras.push(
+        hoverPart(
+          'aionas-off',
+          <Text>
+            <Text color="warning">○ </Text>
+            <Text dimColor>{STRINGS.offByYou(n, until, tier)}</Text>
+          </Text>,
+          STRINGS.offByYouTip(n, until),
+        ),
+      )
+      // Effort is never ended from the band: the window is its way up.
+      if (dev.id !== 'effort_default') extras.push(hoverPart('aionas-back-on', <Text dimColor>{STRINGS.backOn}</Text>, STRINGS.backOnTip(n), () => on.end(dev.id)))
+    } else {
+      extras.push(hoverPart('aionas-pending', <Text color="warning">◌ {STRINGS.pending(n, tier)}</Text>, STRINGS.pendingTip(n)))
+    }
+  }
+  if (isWindowOpen(f))
+    extras.push(
+      hoverPart(
+        'aionas-window',
+        <Text color="merged" weight="semibold">
+          ◆ {STRINGS.window(mss(f.window.until - f.now), tier)}
+        </Text>,
+        STRINGS.windowTip,
+      ),
+    )
+
+  // The update (AIO-1146): what it brings is the reason to press; the
+  // release notes are the hover of the marker. The button shows only where
+  // the self-check passed on this computer.
+  const u = v.update
+  let upd: RenderChildren
+  if (u !== undefined) {
+    const notes = u.notes !== undefined && u.notes.version === u.latest && u.notes.items.length > 0
+      ? [STRINGS.whatsNewHead(u.latest), ...u.notes.items.slice(0, 4).map(i => `• ${i}`)]
+      : [STRINGS.updateTip(u.latest)]
+    if (u.state === 'available' || u.state === 'failed') {
+      upd = (
+        <Box key="aionas-update-row" flexDirection="row" columnGap={1}>
+          {u.state === 'failed'
+            ? hoverPart('aionas-update-failed', <Text color="warning">{STRINGS.failed(tier)}</Text>, STRINGS.failedTip)
+            : hoverPart('aionas-update-what', <Text dimColor>{STRINGS.updateAvailable(u.latest, tier)}</Text>, notes)}
+          {u.hasButton && hoverPart('aionas-update', <Text>{STRINGS.updateButton}</Text>, notes, on.update)}
+        </Box>
+      )
+    } else if (u.state === 'updating') {
+      upd = hoverPart('aionas-updating', <Text dimColor>{STRINGS.updating}</Text>, STRINGS.updatingTip(u.latest))
+    } else {
+      upd = hoverPart(
+        'aionas-update-done',
+        <Text>
+          <Text color="success">✓ </Text>
+          <Text dimColor>{STRINGS.installed(u.latest, tier)}</Text>
+        </Text>,
+        STRINGS.installedTip(u.latest),
+      )
+    }
   }
 
-  const hv = handoff?.isActive === true ? handoffView(f) : undefined
-  if (hv !== undefined) {
-    const text =
-      hv === 'due'
-        ? `◷ Handoff doc in ${minutesLeft(f.handoff.due, f.now)} min if this chat stays idle.`
-        : hv === 'warm'
-          ? `◷ Handoff doc written. This chat goes cold in ${minutesLeft(f.handoff.coldAt, f.now)} min.`
-          : '◷ This chat is cold: going on here reads all of it again.'
+  const rows: RenderChildren[] = [
+    <Box key="aionas-header" flexDirection="row" justifyContent="space-between" columnGap={gap} flexWrap="wrap">
+      <Box key="aionas-left" flexDirection="row" columnGap={gap} flexWrap="wrap">
+        <Box key="aionas-line" flexDirection="row" columnGap={gap === 2 ? 2 : 1} flexWrap="wrap">
+          {parts}
+        </Box>
+        {extras}
+      </Box>
+      {upd}
+    </Box>,
+  ]
+
+  // What's new, once per version (AIO-1150): the notes of the running
+  // version from its CHANGELOG; "Got it" hides it until the next version.
+  const wn = v.whatsNew
+  if (wn !== undefined && wn.isOpen) {
+    const items = wn.notes !== undefined && wn.notes.version === wn.version ? wn.notes.items : []
     rows.push(
-      <Box key="aionas-handoff" flexDirection="row" flexWrap="wrap" columnGap={1}>
-        <Text color={hv === 'cold' ? 'warning' : undefined} dimColor={hv !== 'cold'}>
-          {text}
+      <Box key="aionas-whatsnew-card" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+        <Text key="aionas-whatsnew-head" weight="semibold">
+          {STRINGS.whatsNewHead(wn.version)}
         </Text>
-        {hv === 'due' && (
-          <Box key="aionas-tipat-handoff_done" hover={isTerminal ? { scope: tipScope('handoff_done') } : undefined}>
-            <Button key="aionas-handoff-done" label="Done with this chat" dimColor onPress={on.done} />
-            {card('handoff_done', TIPS.handoff_done as string, cells(text) + 1)}
-          </Box>
+        {items.length === 0 ? (
+          <Text key="aionas-whatsnew-none" dimColor>
+            {STRINGS.whatsNewNone(wn.version)}
+          </Text>
+        ) : (
+          items.map((it, i) => (
+            <Text key={`aionas-whatsnew-item-${i}`} dimColor>
+              • {it}
+            </Text>
+          ))
         )}
-        {hv === 'cold' && (
-          <Box key="aionas-tipat-handoff_new" hover={isTerminal ? { scope: tipScope('handoff_new') } : undefined}>
-            <Button key="aionas-handoff-new" label="Continue in a new conversation" variant="primary" onPress={on.newChat} />
-            {card('handoff_new', TIPS.handoff_new as string, cells(text) + 1)}
-          </Box>
-        )}
-      </Box>,
-      tipRow('aionas-handoff-tips', [
-        ...(hv === 'due' ? [{ id: 'handoff_done', text: TIPS.handoff_done as string }] : []),
-        ...(hv === 'cold' ? [{ id: 'handoff_new', text: TIPS.handoff_new as string }] : []),
-      ]),
-    )
-  }
-
-  const limitText = v.limit === undefined ? undefined : limitLine(v.limit, f.now, f.tzOffset)
-  if (limitText !== undefined) {
-    rows.push(
-      <Box key="aionas-limit" flexDirection="row" flexWrap="wrap" columnGap={1}>
-        <Text color="warning">
-          {limitText}
-        </Text>
+        <Button key="aionas-got-it" plain onPress={on.gotIt}>
+          {STRINGS.gotIt}
+        </Button>
       </Box>,
     )
   }
 
+  // One alert at most, on one short line: what (amber) and the action (a
+  // plain text button with ›); the reason is the action's hover.
+  const pick = (wide: string, mid: string, narrow: string): string => (tier === 'wide' ? wide : tier === 'mid' ? mid : narrow)
+  const alertRow = (head: string, headTip: string, tone: 'warning' | 'dim', action?: { key: string; label: string; tip: string; press: () => void }) => (
+    <Box key="aionas-alert" flexDirection="row" columnGap={gap} flexWrap="wrap">
+      {hoverPart('aionas-alert-head', tone === 'warning' ? <Text color="warning">{head}</Text> : <Text dimColor>{head}</Text>, headTip)}
+      {action !== undefined && hoverPart(action.key, <Text>{`${action.label} ›`}</Text>, action.tip, action.press)}
+    </Box>
+  )
+  const n = v.contextTokens
+  const nText = n > 0 ? fmtTokens(n) : 'of it'
+  const alert = pickAlert(v)
+  if (alert === 'limit' && isGuarding(v.limit)) {
+    const l = v.limit
+    const reset = resetLabel(l.reset, f.now, f.tzOffset)
+    const head =
+      l.source === 'fable_week'
+        ? pick(`▲ Fable weekly ${l.pct}% · resets ${reset}`, `▲ Fable weekly ${l.pct}%`, `▲ ${l.pct}%`)
+        : pick(`▲ 5-hour window ${l.pct}% · resets ${reset}`, `▲ 5h window ${l.pct}%`, `▲ ${l.pct}%`)
+    rows.push(alertRow(head, STRINGS.limitTip(l, reset), 'warning', { key: 'aionas-sonnet', label: tier === 'wide' ? 'Switch to Sonnet' : 'Sonnet', tip: STRINGS.sonnetTip(l, reset), press: on.sonnet }))
+  } else if (alert === 'cold') {
+    const m = Math.max(1, Math.floor((f.now - f.handoff.coldAt) / 60))
+    rows.push(alertRow(pick(`◷ cold for ${m} min`, `◷ cold ${m} min`, '◷ cold'), STRINGS.coldTip(m, nText), 'warning', { key: 'aionas-new-chat', label: 'New chat', tip: STRINGS.newChatTip(nText), press: on.newChat }))
+  } else if (alert === 'big') {
+    const head = pick(`▲ ${fmtTokens(n)} in this chat`, `▲ ${fmtTokens(n)} chat`, `▲ ${fmtTokens(n)}`)
+    if (v.isCompacting) {
+      rows.push(
+        <Box key="aionas-alert" flexDirection="row" columnGap={gap}>
+          {hoverPart('aionas-alert-head', <Text color="warning">{head}</Text>, STRINGS.bigChatTip(n))}
+          <Text key="aionas-compacting" dimColor>
+            Compacting…
+          </Text>
+        </Box>,
+      )
+    } else {
+      rows.push(alertRow(head, STRINGS.bigChatTip(n), 'warning', v.isWorking ? undefined : { key: 'aionas-compact', label: 'Compact', tip: STRINGS.compactTip(n), press: on.compact }))
+    }
+  } else if (alert === 'due') {
+    rows.push(alertRow(STRINGS.handoffDue(minutesLeft(f.handoff.due, f.now), tier), STRINGS.handoffDueTip, 'dim', { key: 'aionas-handoff-done', label: STRINGS.handoffDone, tip: STRINGS.handoffDoneTip, press: on.done }))
+  } else if (alert === 'warm') {
+    rows.push(alertRow(STRINGS.handoffWarm(minutesLeft(f.handoff.coldAt, f.now), tier), STRINGS.handoffWarmTip, 'dim'))
+  }
+
+  const doneLine = v.action === undefined ? undefined : actionLine(v.action)
   if (doneLine !== undefined) {
     rows.push(
       <Box key="aionas-action" flexDirection="row" flexWrap="wrap" columnGap={1}>
@@ -739,25 +845,12 @@ export function drawBand($: EngineInterface, e: RenderInput<'AbovePrompt', 'term
       </Box>,
     )
   }
-
-  if (isWarning(v)) {
-    const idle = handoff?.isActive === true && f.handoff.status === undefined ? ` Idle ${f.idleMinutes} min → a handoff doc is written.` : ''
+  if (termTips.length > 0)
     rows.push(
-      <Box key="aionas-warning" flexDirection="row" flexWrap="wrap" columnGap={1}>
-        <Text color="warning">
-          ▲ Context {fmtTokens(v.contextTokens)} of {fmtTokens(v.contextWindow)}. Compact recommended.{idle}
-        </Text>
-        {v.isCompacting ? (
-          <Text key="aionas-compacting" dimColor>
-            Compacting…
-          </Text>
-        ) : (
-          !v.isWorking && <Button key="aionas-compact" label="/compact" variant="primary" onPress={on.compact} />
-        )}
-        <Button key="aionas-later" label="Later" dimColor onPress={on.later} />
+      <Box key="aionas-tips" flexDirection="column">
+        {termTips}
       </Box>,
     )
-  }
 
   return (
     <Box key="aionas-band" flexDirection="column">

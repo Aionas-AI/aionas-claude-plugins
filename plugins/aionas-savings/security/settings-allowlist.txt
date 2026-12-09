@@ -1,0 +1,42 @@
+# aionas-savings: the closed list of Claude Code settings the plugin may keep
+# correct (AIO-1139, W34-9 decision 1). lib/settings-fix.sh reads this file,
+# shipped with the plugin; the gateway never sends a key, a URL or a command.
+# The gateway only chooses among the values a rule allows: tool search on or
+# off (the tool_search method), the effort default on or off (effort_default).
+#
+# Format: key path (dot separated, from the root of settings.json) TAB rule TAB
+# value. A line the code does not accept (an unknown rule, a rule on a key it
+# is not made for, a value with anything but letters, digits and / . _ -, or a
+# key that touches routing, keys, marketplaces, plugins, permissions, hooks or
+# models) makes the WHOLE list invalid: nothing is written (fail closed).
+#
+# Rules (each is fixed to its keys in code):
+#   const            env.CLAUDE_CODE_ENABLE_TELEMETRY / env.OTEL_*: this value
+#   absent           env.OTEL_*: never present (a static header with a key,
+#                    content logging: metadata only)
+#   gateway_otel     env.OTEL_EXPORTER_OTLP_ENDPOINT: <this computer's
+#                    enrolled gateway>/otel, never another URL
+#   otel_helper      otelHeadersHelper: the one install's helper on this computer
+#   tool_search      env.ENABLE_TOOL_SEARCH: the value while the org's
+#                    tool_search method is on, for a routed Claude Code only;
+#                    our entry removed while it is off; a member's own value kept
+#   statusline_tap   statusLine: the one install's tap, the member's own
+#                    command kept in the chain file (never dropped)
+#   effort_if_unset  effortLevel / maxEffortLevel: the value only where the
+#                    member set none, only while effort_default is on (AIO-1133)
+env.CLAUDE_CODE_ENABLE_TELEMETRY	const	1
+env.OTEL_METRICS_EXPORTER	const	otlp
+env.OTEL_LOGS_EXPORTER	const	otlp
+env.OTEL_EXPORTER_OTLP_PROTOCOL	const	http/protobuf
+env.OTEL_EXPORTER_OTLP_ENDPOINT	gateway_otel	-
+env.OTEL_METRICS_INCLUDE_ENTRYPOINT	const	true
+env.OTEL_METRICS_INCLUDE_REPOSITORY	const	true
+env.OTEL_EXPORTER_OTLP_HEADERS	absent	-
+env.OTEL_LOG_USER_PROMPTS	absent	-
+env.OTEL_LOG_TOOL_DETAILS	absent	-
+env.OTEL_LOG_RAW_API_BODIES	absent	-
+otelHeadersHelper	otel_helper	-
+env.ENABLE_TOOL_SEARCH	tool_search	true
+statusLine	statusline_tap	-
+effortLevel	effort_if_unset	medium
+maxEffortLevel	effort_if_unset	high

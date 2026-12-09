@@ -1,77 +1,133 @@
+delegated plugins/aionas-savings/hooks/cursor-report.sh: aionas-plan-usage.sh cursor-turn -> POST /cc-quota/v1/samples with the enrollment alias: tool, source, observed_at, plan{vendor_plan_id}, windows[]
 delegated plugins/aionas-savings/hooks/daily-scan.sh: aionas-scan --incremental -> POST /enroll/v1/savings/retro with the enrollment alias: run{source,mode,status,sessions,scanner_version}, totals[]{day,repo,project_path,kind,key,count,sessions,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,tokens,cost_usd}
+delegated plugins/aionas-savings/hooks/first-scan.sh: aionas-scan --mode full --source plugin --post -> POST /enroll/v1/savings/retro with the enrollment alias: run{source,mode,status,sessions,scanner_version}, totals[]{day,repo,project_path,kind,key,count,sessions,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,tokens,cost_usd}
 file plugins/aionas-savings/.claude-plugin/plugin.json
 file plugins/aionas-savings/CHANGELOG.md
 file plugins/aionas-savings/README.md
 file plugins/aionas-savings/commands/aionas-bypass-lib.sh
 file plugins/aionas-savings/commands/aionas-bypass.sh
 file plugins/aionas-savings/commands/aionas-handoff.md
+file plugins/aionas-savings/commands/aionas-local-count.sh
+file plugins/aionas-savings/commands/aionas-panel.sh
+file plugins/aionas-savings/commands/aionas-prompt-use.sh
+file plugins/aionas-savings/commands/aionas-support-note.sh
+file plugins/aionas-savings/commands/aionas-update.sh
+file plugins/aionas-savings/commands/aionas-usage-post.sh
 file plugins/aionas-savings/commands/aionas-xhigh.sh
+file plugins/aionas-savings/hooks/ask.ts
 file plugins/aionas-savings/hooks/band.tsx
 file plugins/aionas-savings/hooks/branch-report.sh
 file plugins/aionas-savings/hooks/counters-flush.sh
+file plugins/aionas-savings/hooks/cursor-report.sh
+file plugins/aionas-savings/hooks/cursor-wrapper-removal.sh
 file plugins/aionas-savings/hooks/daily-scan.sh
 file plugins/aionas-savings/hooks/effort-window.sh
+file plugins/aionas-savings/hooks/first-scan.sh
 file plugins/aionas-savings/hooks/git-event.sh
 file plugins/aionas-savings/hooks/handoff-arm.sh
 file plugins/aionas-savings/hooks/handoff-cancel.sh
 file plugins/aionas-savings/hooks/handoff-wake.sh
+file plugins/aionas-savings/hooks/health-report.sh
 file plugins/aionas-savings/hooks/hooks.json
+file plugins/aionas-savings/hooks/insights-sync.sh
+file plugins/aionas-savings/hooks/inventory-sync.sh
+file plugins/aionas-savings/hooks/leftover-cleanup.sh
 file plugins/aionas-savings/hooks/mod.tsx
+file plugins/aionas-savings/hooks/panel-strings.ts
+file plugins/aionas-savings/hooks/panel.tsx
 file plugins/aionas-savings/hooks/plan-report.sh
 file plugins/aionas-savings/hooks/policy-sync.sh
 file plugins/aionas-savings/hooks/request-prompt.sh
 file plugins/aionas-savings/hooks/script-refresh.sh
+file plugins/aionas-savings/hooks/session-event.sh
+file plugins/aionas-savings/hooks/settings-fix.sh
+file plugins/aionas-savings/hooks/shared.ts
 file plugins/aionas-savings/hooks/stop-handoff.sh
 file plugins/aionas-savings/hooks/unused-services-notice.sh
 file plugins/aionas-savings/hooks/unused-services.sh
+file plugins/aionas-savings/hooks/update-check.sh
 file plugins/aionas-savings/hooks/usage-probe.sh
+file plugins/aionas-savings/hooks/usage.tsx
 file plugins/aionas-savings/hooks/write-minimum-context.json
 file plugins/aionas-savings/hooks/write-minimum.sh
 file plugins/aionas-savings/lib/aionas.sh
 file plugins/aionas-savings/lib/catalog.sh
+file plugins/aionas-savings/lib/changelog.awk
+file plugins/aionas-savings/lib/changelog.sh
 file plugins/aionas-savings/lib/claude-account.sh
+file plugins/aionas-savings/lib/claude-bin.sh
 file plugins/aionas-savings/lib/counters.sh
+file plugins/aionas-savings/lib/cursor.sh
 file plugins/aionas-savings/lib/enroll.sh
+file plugins/aionas-savings/lib/health.sh
 file plugins/aionas-savings/lib/http.sh
+file plugins/aionas-savings/lib/insights-cooldown.sh
+file plugins/aionas-savings/lib/insights.sh
+file plugins/aionas-savings/lib/inventory.sh
 file plugins/aionas-savings/lib/json.awk
 file plugins/aionas-savings/lib/json.sh
+file plugins/aionas-savings/lib/leftovers.sh
 file plugins/aionas-savings/lib/limit-guard.sh
+file plugins/aionas-savings/lib/os-arch.sh
 file plugins/aionas-savings/lib/platform.sh
 file plugins/aionas-savings/lib/policy.awk
 file plugins/aionas-savings/lib/policy.sh
 file plugins/aionas-savings/lib/requests.sh
 file plugins/aionas-savings/lib/script-refresh.sh
+file plugins/aionas-savings/lib/settings-fix.sh
+file plugins/aionas-savings/lib/settings.sh
 file plugins/aionas-savings/lib/time.awk
 file plugins/aionas-savings/lib/unused-json.awk
 file plugins/aionas-savings/lib/unused-usage.awk
 file plugins/aionas-savings/lib/unused.sh
+file plugins/aionas-savings/lib/update.sh
 file plugins/aionas-savings/lib/usage-probe.sh
 file plugins/aionas-savings/security/script-allowlist.txt
+file plugins/aionas-savings/security/settings-allowlist.txt
 file plugins/aionas-savings/tsconfig.json
+file plugins/aionas-savings/types/index.d.ts
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/branch-report.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/counters-flush.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/cursor-report.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/cursor-wrapper-removal.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/daily-scan.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/effort-window.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/first-scan.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/git-event.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/handoff-arm.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/handoff-cancel.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/health-report.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/insights-sync.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/inventory-sync.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/leftover-cleanup.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/plan-report.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/policy-sync.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/request-prompt.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/script-refresh.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-event.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/settings-fix.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/unused-services-notice.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/unused-services.sh\""
+hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/update-check.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/usage-probe.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/write-minimum.sh\""
 hook plugins/aionas-savings/hooks/hooks.json "modules": ["./mod.tsx"]
+http GET "/enroll/v1/savings/insights?$_is_q"
 http GET /enroll/v1/savings/policy
 http GET /enroll/v1/scripts/manifest
+http POST "/enroll/v1/savings/prompts/$id/use"
 http POST /cc-quota/v1/samples
 http POST /enroll/v1/cc-session-git
+http POST /enroll/v1/health
+http POST /enroll/v1/inventory
 http POST /enroll/v1/savings/counters
 http POST /enroll/v1/savings/overrides
 http POST /enroll/v1/savings/requests
+http POST /enroll/v1/sessions/events
+http POST /enroll/v1/support/issues
+http POST /otel/cursor/hooks
 mod plugins/aionas-savings/hooks/mod.tsx: $.process.run
+mod plugins/aionas-savings/hooks/shared.ts: $.process.run
 public GET /api/aionas/onboarding/scripts/
 run plugins/aionas-savings/hooks/daily-scan.sh: "$bin" --incremental
 run plugins/aionas-savings/hooks/daily-scan.sh: /usr/bin/nice -n 19 "$bin" --incremental

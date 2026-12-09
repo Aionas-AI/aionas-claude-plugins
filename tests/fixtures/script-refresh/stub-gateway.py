@@ -1,12 +1,17 @@
 # Local stub for the real-curl script-refresh test: serves manifest.json and
-# the four scripts from a folder and logs every request (request line and
+# the scripts, helpers and scanner builds from a folder and logs every request (request line and
 # headers) to a file. Binds 127.0.0.1 only.
 #   usage: python3 -I stub-gateway.py PORTFILE LOGFILE SERVEDIR
 import http.server, sys
 
 PORTFILE, LOG, SERVE = sys.argv[1], sys.argv[2], sys.argv[3]
 NAMES = ('aionas-plan-usage.sh', 'aionas-statusline-tap.sh',
-         'aionas-plan-usage.ps1', 'aionas-statusline-tap.ps1')
+         'aionas-plan-usage.ps1', 'aionas-statusline-tap.ps1',
+         'otel-headers.sh', 'otel-headers.ps1',
+         'api-key-helper.sh', 'api-key-helper.ps1',
+         'aionas-scan-darwin-arm64', 'aionas-scan-darwin-amd64',
+         'aionas-scan-linux-arm64', 'aionas-scan-linux-amd64',
+         'aionas-scan-windows-amd64.exe')
 
 
 class H(http.server.BaseHTTPRequestHandler):

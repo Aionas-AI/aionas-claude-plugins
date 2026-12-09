@@ -19,3 +19,23 @@ aionas-plan-usage.ps1 5156436e49cf4880650dedc1c5bee894604df60122fb74c899dd190633
 aionas-statusline-tap.ps1 89b761ce6c7c9c4751a2e37a76e65b03885abf038cc9b9d5aa1d6c9fa16ac699
 aionas-cursor-hooks-reporter.sh 946fd713427a818f0fa0bf219ebc96e96f26e0c849a344226b03b828c774bcdc
 aionas-cursor-hooks-reporter.ps1 e59dcb788e334381efd5d5a89bcc2a0f68ba9f4832f533179f8fbcec2f887cac
+# gateway v0.34.0 (AIO‑1138, AIO‑1144, AIO‑1146): the status-line taps and the
+# Cursor reporter changed (the plan collector did not), four helpers are new
+# (otel-headers and api-key-helper, kept in ~/.aionas/agent and refreshed only
+# where already installed), and the history scanner is delivered too. The scripts' sha256 is of the bytes with the release line
+# still holding the placeholder; the five scanner lines are the sha256 of the
+# built binaries (the gateway's `genscan`, built twice with the image's Go
+# toolchain: identical digests).
+aionas-statusline-tap.sh 8bc3f62b1d7c6c6b085fd03f88e0e1b4a21c8cd546417690bb7e206104b4e45e
+aionas-statusline-tap.ps1 c53105bba6e01c4ff4e8176b0e7cc3cf32bf42af0037189fbd514b007dfb5365
+aionas-cursor-hooks-reporter.sh f06cf9e5034912cda4384fc1afe90294c89b5988a04a2e41c914af81b0b9a9da
+aionas-cursor-hooks-reporter.ps1 959d3ca03b3229dd8061461ec8e463721dc8816a48e0c0de2f659aa9bd39510f
+otel-headers.sh 3e430286b5bf76bd856f61a9a2068833ddac62e2f919e7c55199d604278290a4
+otel-headers.ps1 ef93d15ccf02d79f58d6fbb58bc739f6021f30922df9c70cdedc7d9fc604fc25
+api-key-helper.sh f4be505cb813b07b83d7d0b24c02c4cc8def83609084f666b3e5b5d60e8a7452
+api-key-helper.ps1 0e49ae587bc19b87094848e076a295b50f8ed1818d2955d18e78b060c203003f
+aionas-scan-darwin-arm64 19e987f011801da4b3db765a21d4d4e36b94845a8698353dd678856cee330537
+aionas-scan-darwin-amd64 7451d2e5f6db102b8356cbd60a10bae8defe29815be926019b17e9daae26b67c
+aionas-scan-linux-arm64 e26d97b6fb33bcd87494c969560aee0f30141cc52de9eaab2383a4e9d1fb0099
+aionas-scan-linux-amd64 026d23549397e00e2ca82f6335e0580b812a081859ab77f02c3cef476ded2749
+aionas-scan-windows-amd64.exe c969344bc2003a3a5f150543fb50e85e787af3818b2276cc81896206d903d4a9

@@ -30,8 +30,9 @@
 #
 # The throttle is kept here too, from savings/usage/mod.last, because several
 # sessions run at once: weekly at most every 10 minutes and only when the whole
-# percent (or the reset) changed; five-hour only when it crosses 50/80/90/100
-# or its reset changes. mod.last holds one TAB line per window:
+# percent (or the reset) changed; five-hour at once when it crosses
+# 50/80/90/100 or its reset changes, else once its last post is 10 minutes old
+# (AIO-1259). mod.last holds one TAB line per window:
 #   epoch<TAB>kind<TAB>pct<TAB>reset<TAB>seen
 # (epoch = last post, seen = last time the mod confirmed the same figure).
 # Numbers and kind names only: no prompt, reply, path or command text.
@@ -132,7 +133,8 @@ if [ -n "$p_epoch" ]; then
       verdict=throttled
     fi
   else
-    if [ "$(band "$pct")" = "$(band "$p_pct")" ] && ! differs "$reset" "$p_reset"; then verdict=unchanged; fi
+    if [ "$(band "$pct")" = "$(band "$p_pct")" ] && ! differs "$reset" "$p_reset" &&
+      [ $((now - p_epoch)) -ge 0 ] && [ $((now - p_epoch)) -lt 600 ]; then verdict=unchanged; fi
   fi
 fi
 case "$verdict" in

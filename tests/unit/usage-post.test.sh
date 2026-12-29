@@ -158,6 +158,18 @@ test_five_hour_only_on_a_crossing_or_a_new_reset() {
   t_eq 6 "$(t_calls)"
 }
 
+test_five_hour_goes_again_once_its_last_post_is_10_minutes_old() {
+  setup
+  t_eq posted "$(post five_hour 12 $RESET5)"
+  export AIONAS_NOW=$((NOW0 + 599))
+  t_eq unchanged "$(post five_hour 12 $RESET5)"
+  t_eq 1 "$(t_calls)"
+  export AIONAS_NOW=$((NOW0 + 600))
+  t_eq posted "$(post five_hour 12 $RESET5)"
+  t_eq 2 "$(t_calls)"
+  t_contains "$(body)" '"kind":"five_hour","window_minutes":300,"used_percent":12'
+}
+
 test_the_two_windows_keep_separate_lines() {
   setup
   post seven_day 41 $RESET7 >/dev/null

@@ -17,8 +17,8 @@
 //   2.1.330 or a refusal means "no figure", never an error.
 // - session.measure fires on ANY change (context size too), so the throttle
 //   lives here (weekly: whole percent changed and 10 minutes since the last
-//   try; five-hour: crossing 50/80/90/100 or a new reset) and again in the
-//   script, which several sessions share.
+//   try; five-hour: crossing 50/80/90/100, a new reset, or 10 minutes since
+//   the last post) and again in the script, which several sessions share.
 // - An API-key session has no rate limits: nothing is read, nothing is sent.
 // - The figures are shared with the band through shared.ts (sharedState), as
 //   data; this file never imports another lane's code.
@@ -33,7 +33,7 @@ export type Limits = { seven?: Win; five?: Win }
 export type Tried = { pct: number; resetsAt: number; at: number }
 export type Decision = { go: 'now' } | { go: 'skip' } | { go: 'later'; waitMs: number }
 
-const WEEKLY_EVERY_MS = 600_000
+const EVERY_MS = 600_000
 const RESET_JITTER_S = 60
 const BACKOFF_MS = 300_000
 const MUTE_MS = 1_800_000
@@ -110,10 +110,12 @@ export function decide(kind: Kind, w: Win, tried: Tried | undefined, nowMs: numb
     kind === 'seven_day'
       ? w.pct === tried.pct && !moved(w.resetsAt, tried.resetsAt)
       : band(w.pct) === band(tried.pct) && !moved(w.resetsAt, tried.resetsAt)
+  const wait = EVERY_MS - (nowMs - tried.at)
+  const isDue = !(wait > 0 && wait <= EVERY_MS)
+  // five-hour (AIO-1259): a crossing or a reset goes at once, the same figure again after 10 minutes
+  if (kind === 'five_hour') return !same || isDue ? { go: 'now' } : { go: 'skip' }
   if (same) return { go: 'skip' }
-  if (kind === 'five_hour') return { go: 'now' }
-  const wait = WEEKLY_EVERY_MS - (nowMs - tried.at)
-  return wait > 0 && wait <= WEEKLY_EVERY_MS ? { go: 'later', waitMs: wait } : { go: 'now' }
+  return isDue ? { go: 'now' } : { go: 'later', waitMs: wait }
 }
 
 type State = {
@@ -221,11 +223,12 @@ async function one($: EngineInterface, kind: Kind, w: Win, nowMs: number): Promi
   const word = await send($, kind, w)
   let next: Tried | undefined
   if (word === 'posted') next = { pct: w.pct, resetsAt: w.resetsAt, at: nowMs }
-  else if (word === 'unchanged') next = { pct: w.pct, resetsAt: w.resetsAt, at: tried?.at ?? 0 }
+  // five-hour 'unchanged': a post under 10 minutes old stands (any session's), so look again 10 minutes from now
+  else if (word === 'unchanged') next = { pct: w.pct, resetsAt: w.resetsAt, at: kind === 'five_hour' ? nowMs : (tried?.at ?? 0) }
   else if (word === 'throttled') {
     // another session posted just now: look again when the 10 minutes are over
     next = { pct: tried?.pct ?? -1, resetsAt: tried?.resetsAt ?? 0, at: nowMs }
-    if (kind === 'seven_day') later($, WEEKLY_EVERY_MS)
+    if (kind === 'seven_day') later($, EVERY_MS)
   } else if (word === 'skipped_busy') u.holdUntil = nowMs + 60_000
   else if (word.startsWith('skipped_')) u.holdUntil = nowMs + MUTE_MS
   else u.holdUntil = nowMs + BACKOFF_MS

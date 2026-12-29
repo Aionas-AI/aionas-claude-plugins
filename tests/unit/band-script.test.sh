@@ -356,21 +356,22 @@ test_band_whatsnew_names_the_running_and_the_previous_cached_version() {
 test_band_update_line_from_the_local_marketplace_copy() {
   local m="$HOME/.claude/plugins/marketplaces/aionas"
   mkdir -p "$m/.claude-plugin"
-  cp "$T_REPO/tests/fixtures/marketplace-N1/.claude-plugin/marketplace.json" "$m/.claude-plugin/marketplace.json"
+  # the copy must be newer than the running plugin
+  sed 's/"0\.8\.4"/"99.0.0"/' "$T_REPO/tests/fixtures/marketplace-N1/.claude-plugin/marketplace.json" >"$m/.claude-plugin/marketplace.json"
   printf '{"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.7.0"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
   aionas_mkdir "$(aionas_savings_dir)/update"
   printf 'ok\n' >"$(aionas_savings_dir)/update/selfcheck"
-  t_eq "$(printf 'update\t0.8.5\tavailable\t1')" "$(line "$(band)" update)"
+  t_eq "$(printf 'update\t99.0.0\tavailable\t1')" "$(line "$(band)" update)"
   t_eq 0 "$(t_calls)" "the band reads local files only"
 }
 
 test_whatsnew_seen_version_is_kept_in_a_file_across_sessions() {
   t_eq "$(printf 'whatsnew\t%s\t-\t-' "$(aionas_plugin_version)")" "$(line "$(band)" whatsnew)" "nothing seen yet"
-  t_rc 0 bash "$T_PLUGIN/commands/aionas-panel.sh" seen 0.8.4
-  t_eq "$(printf 'whatsnew\t%s\t-\t0.8.4' "$(aionas_plugin_version)")" "$(line "$(SID=other-session band)" whatsnew)" "a new session sees it"
-  t_eq "seen${TAB}0.8.4" "$(bash "$T_PLUGIN/commands/aionas-panel.sh" facts | grep "^seen$TAB")"
+  t_rc 0 bash "$T_PLUGIN/commands/aionas-panel.sh" seen 0.9.0
+  t_eq "$(printf 'whatsnew\t%s\t-\t0.9.0' "$(aionas_plugin_version)")" "$(line "$(SID=other-session band)" whatsnew)" "a new session sees it"
+  t_eq "seen${TAB}0.9.0" "$(bash "$T_PLUGIN/commands/aionas-panel.sh" facts | grep "^seen$TAB")"
   t_rc 2 bash "$T_PLUGIN/commands/aionas-panel.sh" seen 'x;y'
-  t_eq "seen${TAB}0.8.4" "$(bash "$T_PLUGIN/commands/aionas-panel.sh" facts | grep "^seen$TAB")" "a bad value changes nothing"
+  t_eq "seen${TAB}0.9.0" "$(bash "$T_PLUGIN/commands/aionas-panel.sh" facts | grep "^seen$TAB")" "a bad value changes nothing"
 }
 
 test_band_not_enrolled_prints_no_new_line_either() {

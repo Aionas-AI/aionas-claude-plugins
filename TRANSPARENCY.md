@@ -1,6 +1,6 @@
 # What the Aionas plugin does on your computer
 
-This page describes the `aionas-savings` plugin in this repository, version 0.8.0, in plain English. It is built from two lists that the code is held to: [`security/egress-manifest.txt`](security/egress-manifest.txt) (every file, hook and network call; CI fails when the code and the list disagree) and the gateway's transparency manifest (what the Aionas gateway puts on a computer and stores). If this page and the code ever differ, the code and those lists are the truth, and the page is a bug: please report it (see [SECURITY.md](SECURITY.md)).
+This page describes the `aionas-savings` plugin in this repository, version 0.9.0, in plain English. It is built from two lists that the code is held to: [`security/egress-manifest.txt`](security/egress-manifest.txt) (every file, hook and network call; CI fails when the code and the list disagree) and the gateway's transparency manifest (what the Aionas gateway puts on a computer and stores). If this page and the code ever differ, the code and those lists are the truth, and the page is a bug: please report it (see [SECURITY.md](SECURITY.md)).
 
 Metadata only. The plugin sends names, numbers, versions and times. It never sends your prompts, Claude's replies, tool output, file contents, commands or their arguments, keys or tokens. Two places where names of folders and tools do leave are listed under "What it never sends".
 
@@ -32,8 +32,9 @@ All of this goes only to your organization's gateway, and each call below is mad
 | Health report | at most once a day, and when something changes | The plugin and Claude Code versions; for each piece the plugin keeps (collector, tap, scanner, helper scripts, settings, last sends, the four behaviors below, the update button) a state word, a version, a time and a short code; the names of settings keys or items it would change. Names, versions, states and times only. |
 | A note to support | only when you press "Send a note to support" in the panel | The note you typed (up to 1000 characters), the plugin and Claude Code versions, the surface (terminal, desktop, ...), which methods are on, the chat size, the saving, the last sync time. No hardware, no computer name, no chat content. Your gateway files it as a support issue, together with who you are in Aionas (name, user id, role), your organization and the computer id. |
 | Recommendations request | when you open the panel, at most once an hour | Your language and your time-zone offset, and the ids of recommendations you hid. The answer is up to three fixed-text recommendations built from numbers already reported. No model writes them. |
-| Usage windows | when a figure changes | The 5-hour or weekly window: its kind, percent used, reset time, and your Claude account and organization ids. This lets the Seats screen show a weekly figure even when you only use Claude Desktop. |
+| Usage windows | when a figure changes; the 5-hour one when it crosses 50, 80, 90 or 100 %, when the window resets, and (from 0.9.0) again 10 minutes after it was last sent | The 5-hour or weekly window: its kind, percent used, reset time, and your Claude account and organization ids. This lets the Seats screen show a weekly figure even when you only use Claude Desktop. |
 | Session events | at each session start and before each compact | The session id, the event, how the session started (new, resume, clear, ...) or the compact trigger (manual, auto), the time, the plugin version. Never the instructions you may type with a compact. |
+| Session end, handoff and sub-agent events (0.9.0) | when a session ends; at the first message of a session opened from the handoff doc; each time Claude starts a sub-agent | The session id, the event, the time, the plugin version, and: for an end, Claude Code's reason word (clear, resume, logout, ...); for a handoff, the earlier session's id; for a sub-agent, built-in or custom, whether a model was passed and which. Never your prompt, the sub-agent's task or a custom sub-agent's name. Sent only to a gateway that lists `session_events_v2`. |
 | Tool list | when the list of AI tools on this computer changes (at most once a day) | For each tool: its id, whether it is present, how it is paid for, where that was learned. |
 | Overrides | when a method is turned off for a while | The method, how long, the reason you gave, and (new in 0.8.0) the bare name of the repository it was turned off in. |
 | Counters, per-turn method records, git events, Cursor turn counts | as in earlier versions | Counts, method names, session and prompt ids, branch names, commit shorts, PR numbers, repository bare names, model names, token counts. See the version list below. |
@@ -91,6 +92,12 @@ Separately, an older, savings-method behavior: the "unused services" method turn
 ## What each version reads and does
 
 Newest first. "Not recorded" means the release notes do not say and this page will not guess. Dates are release dates from the changelog.
+
+### 0.9.0 (2026-12-29)
+
+- **Reads:** of a prompt, only whether it is the handoff doc's own starting prompt and the earlier session's id in it; when a sub-agent starts, only its type and the model passed.
+- **Sends** (the last three only to a gateway that lists `session_events_v2`): the 5-hour usage window more often, the same record as before; session end, handoff and sub-agent start events.
+- **May change:** nothing new. The operating system's collection schedule on existing computers is not changed. The refresh list gains the gateway's new plan collector and status-line taps.
 
 ### 0.8.0 (2026-12-07)
 

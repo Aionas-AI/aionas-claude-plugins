@@ -2,6 +2,16 @@
 
 Each release is the git tag `aionas-savings-vX.Y.Z`. With auto-update on, Claude Code picks a release up from the marketplace; it applies from the next session.
 
+## 0.8.4 (2026-12-31)
+
+- **The handoff doc is asked for on Windows too.** After a long chat sits idle, the plugin asks Claude to write the handoff document before the prompt cache goes cold. On Windows this never happened: the idle timer started, but on its first look it decided the session was gone and quit (Git Bash shows a parent that is not a Git Bash process as process 1). The timer now watches Claude Code itself (the `CLAUDE_PID` the app gives every hook) through Windows' own `tasklist.exe`, at its fixed path. macOS and Linux are unchanged. Nothing new leaves the computer.
+- **Tests on Windows:** CI now runs the handoff tests on a Windows runner, with the real `tasklist.exe`, a hook started by a parent that is not Git Bash, and a real Claude Code against the local mock API (no model, no account).
+
+<!-- he -->
+- **מסמך ההעברה נכתב גם ב-Windows.** כששיחה ארוכה עומדת בלי פעילות, הפלאגין מבקש מ-Claude לכתוב מסמך העברה לפני שה-cache של השיחה מתקרר. ב-Windows זה לא קרה אף פעם: הטיימר התחיל, אבל כבר בבדיקה הראשונה חשב שהשיחה נסגרה ועצר. עכשיו הטיימר בודק את Claude Code עצמו דרך `tasklist.exe` של Windows. ב-macOS וב-Linux שום דבר לא השתנה, ושום מידע חדש לא יוצא מהמחשב.
+- **בדיקות ב-Windows:** ה-CI מריץ עכשיו את בדיקות ה-handoff על מכונת Windows, כולל Claude Code אמיתי מול שרת מדומה.
+<!-- /he -->
+
 ## 0.8.3 (2026-12-08)
 
 - **"Context at the start of every chat" and an Optimize action in the side panel** (AIO‑1169, AIO‑1160): when your organization's gateway offers a "how to act" prompt for a part of the panel, that part shows one Optimize action, and the start-of-chat card shows "Analyze in a new chat". Pressing it asks the gateway for the prompt and opens it: on Claude Desktop in a new chat in the same folder (if that cannot open, the prompt is copied for you to paste), in the terminal after `/clear`, in the prompt box for you to send. The prompts live only on the gateway, so they improve without a plugin release; the plugin has no prompt of its own, and with no gateway, or a gateway that does not offer one, neither the card nor any Optimize action is shown. If the gateway cannot be reached, a short error says so and nothing opens; pressing again retries the same use, which counts once.

@@ -22,6 +22,29 @@ jobs:
           persist-credentials: false
       - name: unit tests (includes the egress manifest check)
         run: make test
+  # Windows (Git Bash, as Claude Code and Claude Desktop run the hooks there):
+  # the handoff timer must reach the doc request when its parent is not a Git
+  # Bash process (customer data, 31.12.2026: none fired on Windows). The unit tests use
+  # the real tasklist.exe and a PowerShell parent; the e2e runs a real Claude
+  # Code against the local mock API (no model, no account, nothing billed).
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLAUDE_CODE_GIT_BASH_PATH: C:\Program Files\Git\bin\bash.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: handoff unit tests on Windows
+        run: bash tests/run.sh tests/unit/handoff.test.sh
+      - name: handoff e2e with a real Claude Code on Windows (mock API)
+        env:
+          CLAUDE_CODE_VERSION: 2.1.330
+        run: bash tests/e2e/handoff-claude.sh
   validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

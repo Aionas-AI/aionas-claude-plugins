@@ -3,7 +3,7 @@
 # band's update marker and the Update button (wave 34, lane P1a; AIO-1146).
 # A fake Claude Code binary stands in for the running one (found by F's
 # self-check) and a fake marketplace copy for the public one: N = 0.8.2
-# installed and running, N+1 = 0.8.4 (tests/fixtures/marketplace-N1).
+# installed and running, N+1 = 0.8.5 (tests/fixtures/marketplace-N1).
 . "$(dirname "$0")/../lib/harness.sh"
 N1="$T_REPO/tests/fixtures/marketplace-N1"
 HOOK="$T_PLUGIN/hooks/update-check.sh"
@@ -82,7 +82,7 @@ test_n_plus_1_published_shows_the_marker_with_its_version_within_one_session_sta
   setup
   publish
   bash "$HOOK" </dev/null
-  t_eq "$(printf 'update\t0.8.4\tavailable\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.5\tavailable\t1')" "$(aionas_update_state)"
   t_eq 0.8.2 "$(installed)" "nothing updates on its own"
   t_eq ok "$(cat "$(U)/release.code")"
 }
@@ -147,7 +147,7 @@ test_three_session_starts_without_a_press_leave_n_installed() {
   done
   t_eq 0.8.2 "$(installed)"
   t_lacks "$(calls)" "plugin update"
-  t_eq "$(printf 'update\t0.8.4\tavailable\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.5\tavailable\t1')" "$(aionas_update_state)"
 }
 
 test_the_button_updates_one_command_at_a_time_and_says_a_restart_applies_it() {
@@ -157,11 +157,11 @@ test_the_button_updates_one_command_at_a_time_and_says_a_restart_applies_it() {
   : >"$FAKE_DIR/calls"
   local out; out=$(bash "$CMD")
   t_eq 0 $?
-  t_eq "Aionas savings 0.8.4 is installed. Restart Claude to use it." "$out"
+  t_eq "Aionas savings 0.8.5 is installed. Restart Claude to use it." "$out"
   t_eq "$(printf 'plugin marketplace update aionas\nplugin update aionas-savings@aionas')" "$(calls)"
-  t_eq 0.8.4 "$(installed)"
-  t_eq "$(printf 'update\t0.8.4\tinstalled\t1')" "$(aionas_update_state)"
-  t_contains "$(cat "$(U)/button.last")" "${TAB}ok${TAB}0.8.4${TAB}ok"
+  t_eq 0.8.5 "$(installed)"
+  t_eq "$(printf 'update\t0.8.5\tinstalled\t1')" "$(aionas_update_state)"
+  t_contains "$(cat "$(U)/button.last")" "${TAB}ok${TAB}0.8.5${TAB}ok"
 }
 
 test_a_failed_update_keeps_n_says_so_and_the_button_comes_back() {
@@ -173,13 +173,13 @@ test_a_failed_update_keeps_n_says_so_and_the_button_comes_back() {
   t_eq 1 $?
   t_eq "The update did not finish. This version keeps working, and you can try again." "$out"
   t_eq 0.8.2 "$(installed)"
-  t_eq "$(printf 'update\t0.8.4\tfailed\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.5\tfailed\t1')" "$(aionas_update_state)"
   printf 'update_fails\n' >"$FAKE_DIR/mode"
   t_rc 1 bash "$CMD" >/dev/null
   t_eq 0.8.2 "$(installed)"
   # A day later the plain marker again.
   export AIONAS_NOW=$((T0 + 86400 + 1))
-  t_eq "$(printf 'update\t0.8.4\tavailable\t1')" "$(aionas_update_state)"
+  t_eq "$(printf 'update\t0.8.5\tavailable\t1')" "$(aionas_update_state)"
 }
 
 test_the_button_stops_at_its_time_cap() {
@@ -240,7 +240,7 @@ test_the_marketplace_copy_is_found_where_claude_code_keeps_it() {
   cp "$N1/.claude-plugin/marketplace.json" "$alt/.claude-plugin/marketplace.json"
   printf '{"aionas":{"source":{"source":"github","repo":"x/y"},"installLocation":"%s","autoUpdate":true}}\n' "$alt" >"$HOME/.claude/plugins/known_marketplaces.json"
   t_eq "$alt" "$(aionas_update_market_dir)"
-  t_eq 0.8.4 "$(aionas_update_latest)"
+  t_eq 0.8.5 "$(aionas_update_latest)"
   printf '{"aionas":{"installLocation":"relative/path"}}\n' >"$HOME/.claude/plugins/known_marketplaces.json"
   t_eq "$(MKT)" "$(aionas_update_market_dir)"
 }
@@ -259,7 +259,7 @@ test_installed_prefers_the_user_scope_and_bad_versions_are_none() {
 test_versions_compare_by_number() {
   . "$T_PLUGIN/lib/update.sh"
   t_ok aionas_ver_lt 0.7.0 0.8.2
-  t_ok aionas_ver_lt 0.8.9 0.8.30
+  t_ok aionas_ver_lt 0.8.9 0.8.40
   t_ok aionas_ver_lt 0.9.9 1.0.0
   t_not aionas_ver_lt 0.8.2 0.8.2
   t_not aionas_ver_lt 0.10.0 0.9.0
@@ -281,7 +281,7 @@ test_notes_of_the_running_and_the_newer_version() {
   t_eq "$(printf 'version\t0.8.2')" "$(bash "$CMD" --notes latest)" "no notes in the copy: the version only"
   publish
   aionas_update_check
-  t_eq "$(printf 'version\t0.8.4\nitem\tThe saved figure reads 1.9B, not 1894.4M\nitem\tUpdates wait for you')" "$(bash "$CMD" --notes latest)"
+  t_eq "$(printf 'version\t0.8.5\nitem\tThe saved figure reads 1.9B, not 1894.4M\nitem\tUpdates wait for you')" "$(bash "$CMD" --notes latest)"
   t_rc 2 bash "$CMD" --bogus
 }
 

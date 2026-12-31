@@ -592,4 +592,115 @@ test_stop_with_this_turns_answer_written_decides_at_once() {
   t_not test -e "$(hdir)/$SID.armed"
 }
 
+# The timer's "is the session still there" check (customer data, 31.12.2026: on Windows
+# every timer armed and none fired). macOS/Linux watch the hook's parent;
+# Windows watches Claude Code itself (CLAUDE_PID) through tasklist.exe, since
+# Git Bash shows a parent that is not a Git Bash process as pid 1.
+real_windows() { case "$(uname -s 2>/dev/null)" in MINGW* | MSYS* | CYGWIN*) return 0 ;; esac; return 1; }
+as_windows() { # a fake uname (no-op on a real Windows computer)
+  local f="$T_ROOT/uname.windows"
+  printf '#!/bin/sh\necho MINGW64_NT-10.0\n' >"$f"; chmod +x "$f"; export AIONAS_UNAME="$f"
+}
+# tasklist_says alive|gone: a tasklist.exe stand-in that records its arguments.
+tasklist_says() {
+  local f; f=$(mktemp "$T_ROOT/tasklist.XXXXXX")
+  if [ "$1" = alive ]; then
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >>"%s.args"\nprintf "\\"claude.exe\\",\\"%s\\",\\"Console\\",\\"1\\",\\"200,000 K\\"\\r\\n"\n' "$f" "$CLAUDE_PID" >"$f"
+  else
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >>"%s.args"\nprintf "INFO: No tasks are running which match the specified criteria.\\r\\n"\n' "$f" >"$f"
+  fi
+  chmod +x "$f"; export AIONAS_TASKLIST="$f"
+  TASKLIST_ARGS="$f.args"
+}
+
+test_parent_gone_ends_the_timer_on_macos_and_linux() {
+  real_windows && return 0
+  policy_low
+  local n; n=$(mktemp -d "$T_ROOT/run.XXXXXX")
+  stop_input "$(transcript 30000)" >"$n/in"
+  # a parent shell that stays (the "; :" keeps bash from exec-ing the hook)
+  # shellcheck disable=SC2016
+  AIONAS_HANDOFF_IDLE_SECONDS=6 AIONAS_HANDOFF_POLL_SECONDS=1 AIONAS_HANDOFF_SETTLE_SECONDS=4 \
+    bash -c 'bash "$1/handoff-arm.sh" <"$2/in" >"$2/out" 2>"$2/err"; echo $? >"$2/rc"; :' _ "$HOOKS" "$n" &
+  local parent=$!
+  sleep 1.5
+  t_ok test -f "$(hdir)/$SID.armed"
+  kill "$parent" 2>/dev/null
+  sleep 3
+  t_not test -e "$(hdir)/$SID.done"
+  t_eq "" "$(cat "$n/err" 2>/dev/null)" "no instruction once the session is gone"
+  t_lacks "$(queue)" fired
+}
+
+test_windows_timer_watches_claude_code_and_fires() {
+  as_windows
+  export CLAUDE_PID=9001
+  tasklist_says alive
+  policy_low
+  run_stop handoff-arm.sh "$(transcript 30000)"
+  t_eq 2 "$(wait_rc "$RUN")" "exit 2 wakes the session on Windows"
+  t_contains "$(cat "$RUN/err")" "[aionas-handoff]"
+  t_contains "$(queue)" "$(printf 'handoff\tfired\t1')"
+  local a; a=$(cat "$TASKLIST_ARGS")
+  t_contains "$a" "/FI"
+  t_contains "$a" "PID eq 9001"
+  grep -q '/c/Windows/System32/tasklist.exe' "$HOOKS/handoff-wake.sh" || t_fail "tasklist is not taken from its fixed path"
+}
+
+test_windows_timer_quits_once_claude_code_is_gone() {
+  as_windows
+  export CLAUDE_PID=9001
+  tasklist_says gone
+  policy_low
+  run_stop handoff-arm.sh "$(transcript 30000)"
+  t_eq 0 "$(wait_rc "$RUN")" "the timer quits silently"
+  t_eq "" "$(cat "$RUN/err")"
+  t_not test -e "$(hdir)/$SID.done"
+  t_lacks "$(queue)" fired
+}
+
+test_windows_without_claude_pid_or_tasklist_still_fires() {
+  as_windows
+  policy_low
+  unset CLAUDE_PID
+  run_stop handoff-arm.sh "$(transcript 30000)"
+  t_eq 2 "$(wait_rc "$RUN")" "no CLAUDE_PID: no session check, the doc is still asked for"
+  rm -f "$(hdir)/$SID.done" "$(hdir)/$SID.state"
+  export CLAUDE_PID=9001 AIONAS_TASKLIST="$T_ROOT/no-such-tasklist.exe"
+  run_stop handoff-arm.sh "$(transcript 30000)"
+  t_eq 2 "$(wait_rc "$RUN")" "tasklist cannot run: an unknown answer never ends the timer"
+  . "$HOOKS/handoff-wake.sh"
+  t_eq 9001 "$(aionas_handoff_watch_pid)" "Windows watches Claude Code itself"
+  CLAUDE_PID=12x
+  t_eq "" "$(aionas_handoff_watch_pid)" "a CLAUDE_PID that is not a number is not watched"
+}
+
+# On a real Windows computer only (the Windows CI job): Claude Code starts the
+# hook from a process that is not Git Bash. PowerShell plays that part here,
+# with its own pid as CLAUDE_PID, and the real tasklist.exe answers.
+test_real_windows_hook_started_by_a_non_git_bash_parent_fires() {
+  real_windows || return 0
+  policy_low
+  local n; n=$(mktemp -d "$T_ROOT/run.XXXXXX")
+  stop_input "$(transcript 30000)" >"$n/in"
+  cat >"$n/go.sh" <<GO
+bash "$HOOKS/handoff-arm.sh" <"$n/in" >"$n/out" 2>"$n/err"
+echo \$? >"$n/rc"
+GO
+  AIONAS_HANDOFF_IDLE_SECONDS=2 AIONAS_HANDOFF_POLL_SECONDS=1 AIONAS_HANDOFF_SETTLE_SECONDS=4 \
+    AIONAS_W_BASH="$(cygpath -w "$(command -v bash)")" AIONAS_W_GO="$n/go.sh" \
+    /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive \
+    -Command '$env:CLAUDE_PID = $PID; & $env:AIONAS_W_BASH $env:AIONAS_W_GO'
+  t_eq 2 "$(cat "$n/rc")" "the hook started from PowerShell wakes the session"
+  t_contains "$(cat "$n/err")" "[aionas-handoff]"
+  t_contains "$(queue)" "$(printf 'handoff\tfired\t1')"
+}
+
+test_real_windows_tasklist_tells_a_live_pid_from_a_gone_one() {
+  real_windows || return 0
+  . "$HOOKS/handoff-wake.sh"
+  t_ok aionas_handoff_session_alive "$(cat /proc/$$/winpid)"
+  t_not aionas_handoff_session_alive 4000000000
+}
+
 t_main "$@"

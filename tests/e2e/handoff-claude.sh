@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted Claude Code 2.1.299 run for AIO-858 (not part of `make test`: needs npx and the npm registry).
+# Scripted Claude Code run for AIO-858 (not part of `make test`: needs npx and the npm registry; the Windows CI job runs it).
 #   bash tests/e2e/handoff-claude.sh
 # Claude Code runs in a temporary HOME / CLAUDE_CONFIG_DIR against a local mock of the Messages
 # API (no real model, no account, no real HOME). The plugin is loaded with --plugin-dir, the policy
@@ -18,7 +18,10 @@ waitfor() { local i=0; while [ "$(grep -c -- "$2" "$1" 2>/dev/null)" -lt "$3" ] 
 
 run_case() { # NAME SECOND_PROMPT_DELAY|none IDLE_SECONDS
   local name=$1 delay=$2 idle=$3 d="$ROOT/$1"
-  mkdir -p "$d/home" "$d/cfg" "$d/proj" "$d/sav"
+  mkdir -p "$d/home/.aionas/agent" "$d/cfg" "$d/proj" "$d/sav"
+  # Enrolled (an alias from the one install), with no gateway: every method
+  # is off on a computer that was never enrolled, and nothing is ever sent.
+  printf 'aen-E2EALIAS0123456789abcdef\n' >"$d/home/.aionas/agent/credential"
   export MOCK_LOG="$d/mock.log" MOCK_PORT_FILE="$d/port"; : >"$MOCK_LOG"
   MOCK_CONTEXT_TOKENS=${CONTEXT:-30000} node "$REPO/tests/e2e/mock-anthropic.js" & local srv=$!
   local i=0; while [ ! -s "$d/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done

@@ -357,7 +357,7 @@ test_band_update_line_from_the_local_marketplace_copy() {
   local m="$HOME/.claude/plugins/marketplaces/aionas"
   mkdir -p "$m/.claude-plugin"
   # the copy must be newer than the running plugin
-  sed 's/"0\.8\.4"/"99.0.0"/' "$T_REPO/tests/fixtures/marketplace-N1/.claude-plugin/marketplace.json" >"$m/.claude-plugin/marketplace.json"
+  sed 's/"0\.8\.5"/"99.0.0"/' "$T_REPO/tests/fixtures/marketplace-N1/.claude-plugin/marketplace.json" >"$m/.claude-plugin/marketplace.json"
   printf '{"plugins":{"aionas-savings@aionas":[{"scope":"user","version":"0.7.0"}]}}\n' >"$HOME/.claude/plugins/installed_plugins.json"
   aionas_mkdir "$(aionas_savings_dir)/update"
   printf 'ok\n' >"$(aionas_savings_dir)/update/selfcheck"

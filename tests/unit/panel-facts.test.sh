@@ -72,10 +72,10 @@ test_versions_from_the_self_check_and_the_update_marker() {
   local d; d=$(aionas_savings_dir)
   mkdir -p "$d/update"
   printf '2.1.330\n' >"$d/update/claude_version"
-  printf '0.8.5\n' >"$d/update/latest"
+  printf '0.9.1\n' >"$d/update/latest"
   local out; out=$(facts)
   t_eq "claude_code	2.1.330" "$(line "$out" claude_code)"
-  t_eq "update	0.8.4" "$(line "$out" update)"
+  t_eq "update	0.9.1" "$(line "$out" update)"
   printf '0.9.0\n' >"$d/update/latest"
   t_eq "update	-" "$(line "$(facts)" update)" "the installed version is no update"
   printf 'rm -rf /\n' >"$d/update/latest"

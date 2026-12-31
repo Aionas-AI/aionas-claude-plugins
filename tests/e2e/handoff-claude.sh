@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted Claude Code 2.1.299 run for AIO-858 (not part of `make test`: needs npx and the npm registry).
+# Scripted Claude Code run for AIO-858 (not part of `make test`: needs npx and the npm registry; the Windows CI job runs it).
 #   bash tests/e2e/handoff-claude.sh
 # Claude Code runs in a temporary HOME / CLAUDE_CONFIG_DIR against a local mock of the Messages
 # API (no real model, no account, no real HOME). The plugin is loaded with --plugin-dir, the policy
@@ -18,7 +18,10 @@ waitfor() { local i=0; while [ "$(grep -c -- "$2" "$1" 2>/dev/null)" -lt "$3" ] 
 
 run_case() { # NAME SECOND_PROMPT_DELAY|none IDLE_SECONDS
   local name=$1 delay=$2 idle=$3 d="$ROOT/$1"
-  mkdir -p "$d/home" "$d/cfg" "$d/proj" "$d/sav"
+  mkdir -p "$d/home/.aionas/agent" "$d/cfg" "$d/proj" "$d/sav"
+  # Enrolled (an alias from the one install), with no gateway: every method
+  # is off on a computer that was never enrolled, and nothing is ever sent.
+  printf 'aen-E2EALIAS0123456789abcdef\n' >"$d/home/.aionas/agent/credential"
   export MOCK_LOG="$d/mock.log" MOCK_PORT_FILE="$d/port"; : >"$MOCK_LOG"
   MOCK_CONTEXT_TOKENS=${CONTEXT:-30000} node "$REPO/tests/e2e/mock-anthropic.js" & local srv=$!
   local i=0; while [ ! -s "$d/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
@@ -39,10 +42,12 @@ run_case() { # NAME SECOND_PROMPT_DELAY|none IDLE_SECONDS
         waitfor "$d/mock.log" ' 1 1' 1 30 || true
         sleep 2
       else
-        # a prompt before the deadline (idle 8 s): the first timer must not fire
+        # a prompt before the deadline (idle 12 s): the first timer must not
+        # fire. The prompt waits 4 s so the timer is armed first (process
+        # starts are slow on Windows); the run then outlasts that deadline.
         sleep "$delay"; printf '%s\n' "$m2"
         waitfor "$d/out.jsonl" '"type":"result"' 2 60
-        sleep 7
+        sleep 10
       fi
     } | npx -y "@anthropic-ai/claude-code@$CC" -p --input-format stream-json --output-format stream-json --verbose \
         --plugin-dir "$REPO/plugins/aionas-savings" >"$d/out.jsonl" 2>"$d/err.txt"
@@ -60,7 +65,7 @@ ls "$d/sav/handoff" | grep -q '^opener-.*\.sh$' || fail "no opener file"
 grep -q delivered "$d/sav/handoff/"*.state || fail "state not delivered"
 grep -q 'handoff	fired	1' "$d"/sav/counters/spool/*.ev || fail "the delivery was not counted"
 
-d=$(run_case prompt 1 8 | tail -n 1)
+d=$(run_case prompt 4 12 | tail -n 1)
 echo "--- prompt case: mock calls"; cat "$d/mock.log"
 [ "$(awk '$2 == 1' "$d/mock.log" | wc -l | tr -d ' ')" = 0 ] || fail "a prompt before the deadline must cancel the timer"
 [ "$(grep -c '"type":"result"' "$d/out.jsonl")" = 2 ] || fail "both prompts should have been answered"

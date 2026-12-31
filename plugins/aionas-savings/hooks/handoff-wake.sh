@@ -159,6 +159,42 @@ aionas_handoff_still_armed() {
 # aionas_handoff_mtime FILE: modification time, epoch seconds.
 aionas_handoff_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 
+# aionas_handoff_watch_pid: the process whose end means the session is gone,
+# taken once when the timer starts. macOS and Linux: the hook's parent
+# ($PPID), as before. Windows: Claude Code's own pid (CLAUDE_PID, which the app
+# gives every command hook), because Git Bash cannot see a parent that is not
+# a Git Bash process: there $PPID is 1, `kill -0 1` fails, and the timer used
+# to quit on its first look without ever asking for the doc (customer data, 31.12.2026:
+# Windows computers armed 53 timers in December and none fired). Prints
+# nothing on Windows without a usable CLAUDE_PID: the timer then runs without
+# this check (the transcript, the armed token and the hook's own timeout
+# still end it).
+aionas_handoff_watch_pid() {
+  if [ "$(aionas_os)" = windows ]; then
+    case "${CLAUDE_PID:-}" in '' | *[!0-9]*) return 0 ;; esac
+    [ ${#CLAUDE_PID} -le 10 ] && [ "$CLAUDE_PID" -gt 0 ] && echo "$CLAUDE_PID"
+    return 0
+  fi
+  echo "$PPID"
+}
+
+# aionas_handoff_session_alive PID: exit 0 while PID runs (or nothing is
+# watched), 1 once it is gone. Windows pids are checked with the fixed-path
+# tasklist.exe (Git Bash's own kill and ps know only Git Bash pids);
+# MSYS_NO_PATHCONV keeps Git Bash from turning /FI into a file path. When
+# tasklist cannot run at all, the session counts as alive: an unknown answer
+# never ends the timer. Test seam: AIONAS_TASKLIST.
+aionas_handoff_session_alive() {
+  [ -n "$1" ] || return 0
+  if [ "$(aionas_os)" != windows ]; then
+    kill -0 "$1" 2>/dev/null
+    return $?
+  fi
+  _sa_out=$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
+    "${AIONAS_TASKLIST:-/c/Windows/System32/tasklist.exe}" /NH /FO CSV /FI "PID eq $1" 2>/dev/null) || return 0
+  printf '%s\n' "$_sa_out" | tr -d '\r' | grep -q "^\"[^\"]*\",\"$1\","
+}
+
 # aionas_handoff_subagents_busy TRANSCRIPT SID WINDOW: exit 0 when any
 # sub-agent transcript of the session was written within WINDOW seconds
 # (<project>/<sid>/subagents/*.jsonl).

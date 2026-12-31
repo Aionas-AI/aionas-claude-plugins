@@ -176,15 +176,16 @@ if [ "$_running" -gt 0 ]; then
 fi
 
 _token=$(aionas_handoff_arm "$_sid") || exit 0
-_ppid=$PPID
+_watch=$(aionas_handoff_watch_pid)
 _start=$(date +%s)
 _deadline=$((_start + _idle_s))
 aionas_handoff_status "$_sid" armed "$_tok" "$_deadline"
 
 while :; do
   aionas_handoff_still_armed "$_sid" "$_token" || exit 0
-  # The session is gone when the process that started this hook is.
-  kill -0 "$_ppid" 2>/dev/null || exit 0
+  # The session is gone when the process that started this hook is (on
+  # Windows: Claude Code itself, aionas_handoff_watch_pid).
+  aionas_handoff_session_alive "$_watch" || exit 0
   [ -z "$_tr" ] || [ -f "$_tr" ] || exit 0
   _now=$(date +%s)
   if [ "$_now" -ge "$_deadline" ] && ! aionas_handoff_subagents_busy "$_tr" "$_sid" "$_busy"; then

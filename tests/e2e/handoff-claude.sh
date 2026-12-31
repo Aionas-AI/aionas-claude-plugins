@@ -42,10 +42,12 @@ run_case() { # NAME SECOND_PROMPT_DELAY|none IDLE_SECONDS
         waitfor "$d/mock.log" ' 1 1' 1 30 || true
         sleep 2
       else
-        # a prompt before the deadline (idle 8 s): the first timer must not fire
+        # a prompt before the deadline (idle 12 s): the first timer must not
+        # fire. The prompt waits 4 s so the timer is armed first (process
+        # starts are slow on Windows); the run then outlasts that deadline.
         sleep "$delay"; printf '%s\n' "$m2"
         waitfor "$d/out.jsonl" '"type":"result"' 2 60
-        sleep 7
+        sleep 10
       fi
     } | npx -y "@anthropic-ai/claude-code@$CC" -p --input-format stream-json --output-format stream-json --verbose \
         --plugin-dir "$REPO/plugins/aionas-savings" >"$d/out.jsonl" 2>"$d/err.txt"
@@ -63,7 +65,7 @@ ls "$d/sav/handoff" | grep -q '^opener-.*\.sh$' || fail "no opener file"
 grep -q delivered "$d/sav/handoff/"*.state || fail "state not delivered"
 grep -q 'handoff	fired	1' "$d"/sav/counters/spool/*.ev || fail "the delivery was not counted"
 
-d=$(run_case prompt 1 8 | tail -n 1)
+d=$(run_case prompt 4 12 | tail -n 1)
 echo "--- prompt case: mock calls"; cat "$d/mock.log"
 [ "$(awk '$2 == 1' "$d/mock.log" | wc -l | tr -d ' ')" = 0 ] || fail "a prompt before the deadline must cancel the timer"
 [ "$(grep -c '"type":"result"' "$d/out.jsonl")" = 2 ] || fail "both prompts should have been answered"

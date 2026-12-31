@@ -57,7 +57,13 @@ run_stop() {
 wait_rc() { local i=0; while [ ! -f "$1/rc" ] && [ $i -lt ${2:-40} ]; do sleep 0.5; i=$((i + 1)); done; [ -f "$1/rc" ] || t_fail "hook still running after $((i / 2)) s"; cat "$1/rc"; }
 # wait_armed: wait (up to 10 s) for the timer's armed file; a fixed sleep is too
 # short on Windows, where every process start is slower.
-wait_armed() { local i=0; while [ ! -f "$(hdir)/$SID.armed" ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i + 1)); done; }
+# It waits for the state line too: the hook writes .armed first, then .state.
+wait_armed() {
+  local i=0
+  while { [ ! -f "$(hdir)/$SID.armed" ] || [ "$(cut -f1 "$(hdir)/$SID.state" 2>/dev/null)" != armed ]; } && [ $i -lt 40 ]; do
+    sleep 0.25; i=$((i + 1))
+  done
+}
 hdir() { echo "$(aionas_savings_dir)/handoff"; }
 cancel_prompt() { printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit","prompt":"%s"}' "$SID" "typed text" | bash "$HOOKS/handoff-cancel.sh"; }
 queue() { t_counters; }
@@ -306,7 +312,7 @@ test_after_the_doc_each_turn_end_moves_the_cold_time() { # AIO-874
 test_done_stops_the_timer_and_a_new_prompt_takes_it_back() { # AIO-874
   policy_low
   IDLE=4 run_stop handoff-arm.sh "$(transcript 30000)"
-  sleep 1
+  wait_armed
   local msg; msg=$(bash "$HOOKS/handoff-wake.sh" end "$SID")
   t_contains "$msg" "no handoff doc will be written"
   t_eq 0 "$(wait_rc "$RUN" 30)" "the timer quits silently"

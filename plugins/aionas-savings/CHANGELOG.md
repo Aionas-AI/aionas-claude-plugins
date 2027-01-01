@@ -2,6 +2,14 @@
 
 Each release is the git tag `aionas-savings-vX.Y.Z`. With auto-update on, Claude Code picks a release up from the marketplace; it applies from the next session.
 
+## 0.9.0 (2026-12-29)
+
+- **The 5-hour window stays fresh** (AIO‑1259): the plugin sends it again once 10 minutes have passed since it was last sent, not only when it crosses 50, 80, 90 or 100 % or the window resets (both still go at once). It is sent when Claude Code reports the window; an idle session sends nothing.
+- **The new collector and status-line taps reach every computer** (AIO‑1259): the list of fingerprints gains the gateway's hourly plan collector and the taps that send the 5-hour window every 10 minutes (`.sh` and `.ps1`). Older fingerprints stay, so a computer on the older scripts is still valid.
+- **This version does not change the operating system's schedule**: computers already set up keep their 6-hour plan-usage schedule; new installs get an hourly one from the gateway's installer.
+- **Working habits can see how sessions end and how work is split** (wave 34.2, W342-21): when a session ends, when it was opened from the handoff doc, and when a sub-agent starts, the plugin tells the gateway, only if it says it understands these (`session_events_v2`). The end of a session is sent on a best-effort basis: when none arrives the gateway counts the session as closed after a day without activity.
+- **What leaves the computer:** only to the gateway the computer is enrolled with. (1) The 5-hour usage sample (`POST /cc-quota/v1/samples`, source `mod`) is sent more often, the same body as before. (2) Only when the gateway's policy lists `session_events_v2`, three new events on `POST /enroll/v1/sessions/events`, each with the session id, the time and the plugin version: `session_end` with `reason` (Claude Code's reason word); `handoff` with `handoff_parent` (the earlier session's id); `agent_spawn` with `agent_kind` (`builtin` or `custom`), `agent_model_passed` (true or false) and `agent_model` (the model named, when one was). Never a prompt, a sub-agent's task or name, a path or a command. With an older gateway these bodies are not sent and the start and compact events are exactly as in 0.8.3.
+
 ## 0.8.4 (2026-12-31)
 
 - **The handoff doc is asked for on Windows too.** After a long chat sits idle, the plugin asks Claude to write the handoff document before the prompt cache goes cold. On Windows this never happened: the idle timer started, but on its first look it decided the session was gone and quit (Git Bash shows a parent that is not a Git Bash process as process 1). The timer now watches Claude Code itself (the `CLAUDE_PID` the app gives every hook) through Windows' own `tasklist.exe`, at its fixed path. macOS and Linux are unchanged. Nothing new leaves the computer.

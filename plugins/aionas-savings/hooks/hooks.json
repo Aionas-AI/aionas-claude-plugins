@@ -132,6 +132,12 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/branch-report.sh\"",
             "async": true,
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-event.sh\"",
+            "async": true,
+            "timeout": 10
           }
         ]
       }
@@ -156,6 +162,31 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/cursor-report.sh\"",
             "async": true,
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-event.sh\"",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-event.sh\"",
+            "async": true,
+            "timeout": 10
           }
         ]
       }

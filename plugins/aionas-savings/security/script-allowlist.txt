@@ -39,3 +39,9 @@ aionas-scan-darwin-amd64 7451d2e5f6db102b8356cbd60a10bae8defe29815be926019b17e9d
 aionas-scan-linux-arm64 e26d97b6fb33bcd87494c969560aee0f30141cc52de9eaab2383a4e9d1fb0099
 aionas-scan-linux-amd64 026d23549397e00e2ca82f6335e0580b812a081859ab77f02c3cef476ded2749
 aionas-scan-windows-amd64.exe c969344bc2003a3a5f150543fb50e85e787af3818b2276cc81896206d903d4a9
+# gateway AIO-1259 (hourly sampling; the taps also send the 5-hour window
+# every 10 minutes): the plan-usage scripts and both taps changed.
+aionas-plan-usage.sh 656447d2f074309d18fa9bc8a40493c931843c65f5b9ae73a218d829b06ae2b7
+aionas-statusline-tap.sh 3eef11a5017ff335362b667642292e394f977d33dbe4deb98eedd472210ba0bb
+aionas-plan-usage.ps1 0eb6bfb8b9a1d38e14ddb89d4182fdbdbc6b1289e1132b9a2e8616ee1fb8d71b
+aionas-statusline-tap.ps1 50c3855da21ba3a7a35737a2d4d63d622e65ed67d508af5247009bb59f4cb260

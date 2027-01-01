@@ -79,7 +79,7 @@ describe('usage windows: reading the engine figures', () => {
   test('bands: 50, 80, 90 and 100 are the crossings', () => {
     expect([0, 49, 50, 79, 80, 89, 90, 99, 100].map(band)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4])
   })
-  test('the weekly figure waits 10 minutes after the last try; the five-hour one does not', () => {
+  test('the weekly figure waits 10 minutes after the last try; a five-hour crossing does not', () => {
     const tried = { pct: 40, resetsAt: EPOCH7, at: 1_000_000 }
     expect(decide('seven_day', { pct: 41, resetsAt: EPOCH7 }, tried, 1_000_000 + 599_000)).toEqual({ go: 'later', waitMs: 1000 })
     expect(decide('seven_day', { pct: 41, resetsAt: EPOCH7 }, tried, 1_000_000 + 600_000)).toEqual({ go: 'now' })
@@ -135,6 +135,26 @@ describe('usage windows: what the mod sends', () => {
     expect(w.posts.map(p => p[1])).toEqual(['12', '50', '80'])
     await measure($, w, lim(3, undefined, '2026-10-20T18:00:00Z'))
     expect(w.posts.length).toBe(4)
+  })
+
+  test('the five-hour figure is due again 10 minutes after its last post', () => {
+    const tried = { pct: 51, resetsAt: EPOCH5, at: 1_000_000 }
+    const w = { pct: 52, resetsAt: EPOCH5 }
+    expect(decide('five_hour', w, undefined, 1)).toEqual({ go: 'now' })
+    expect(decide('five_hour', w, tried, 1_000_000 + 599_000)).toEqual({ go: 'skip' })
+    expect(decide('five_hour', w, tried, 1_000_000 + 600_000)).toEqual({ go: 'now' })
+  })
+
+  test('the same five-hour band posts again after 10 minutes, and not before', async ($, on) => {
+    const w = world(on)
+    await start($)
+    await measure($, w, lim(12, undefined))
+    await w.clock.advance(599_000)
+    await measure($, w, lim(13, undefined))
+    expect(w.posts.length).toBe(1)
+    await w.clock.advance(1000)
+    await measure($, w, lim(14, undefined))
+    expect(w.posts.map(p => p[1])).toEqual(['12', '14'])
   })
 
   test('no rate limits (an API-key session) sends nothing and spawns nothing', async ($, on) => {
